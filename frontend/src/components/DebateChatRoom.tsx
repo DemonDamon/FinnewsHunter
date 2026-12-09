@@ -376,19 +376,28 @@ const DebateChatRoom: React.FC<DebateChatRoomProps> = ({
   }
   
   return (
-    <div className="flex flex-col h-[600px] bg-gradient-to-b from-gray-50 to-white rounded-xl border shadow-lg overflow-hidden">
+    <div className="flex h-[600px] flex-col overflow-hidden rounded-xl border border-[var(--fh-border)] bg-[var(--fh-surface)]">
       {/* 头部 */}
-      <div className="flex items-center justify-between px-4 py-3 bg-white border-b">
+      <div className="flex items-center justify-between border-b border-[var(--fh-border)] bg-[var(--fh-surface-muted)]/50 px-4 py-3">
         <div className="flex items-center gap-3">
           <div className="flex -space-x-2">
-            <div className="w-8 h-8 rounded-full bg-emerald-500 flex items-center justify-center text-white ring-2 ring-white">
-              <TrendingUp className="w-4 h-4" />
+            <div
+              className="flex h-8 w-8 items-center justify-center rounded-full text-white ring-2 ring-[var(--fh-surface)]"
+              style={{ backgroundColor: 'var(--fh-up)' }}
+            >
+              <TrendingUp className="h-4 w-4" />
             </div>
-            <div className="w-8 h-8 rounded-full bg-rose-500 flex items-center justify-center text-white ring-2 ring-white">
-              <TrendingDown className="w-4 h-4" />
+            <div
+              className="flex h-8 w-8 items-center justify-center rounded-full text-white ring-2 ring-[var(--fh-surface)]"
+              style={{ backgroundColor: 'var(--fh-down)' }}
+            >
+              <TrendingDown className="h-4 w-4" />
             </div>
-            <div className="w-8 h-8 rounded-full bg-indigo-500 flex items-center justify-center text-white ring-2 ring-white">
-              <Briefcase className="w-4 h-4" />
+            <div
+              className="flex h-8 w-8 items-center justify-center rounded-full text-[#12151C] ring-2 ring-[var(--fh-surface)]"
+              style={{ backgroundColor: 'var(--fh-accent)' }}
+            >
+              <Briefcase className="h-4 w-4" />
             </div>
           </div>
           <div>

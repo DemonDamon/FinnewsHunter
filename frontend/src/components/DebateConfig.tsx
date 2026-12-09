@@ -40,20 +40,20 @@ const getDebateModes = (t: any): DebateMode[] => [
     id: 'parallel',
     name: t.stockDetail.parallelAnalysis,
     description: t.stockDetail.parallelAnalysisDesc || 'Bull/Bear parallel analysis, Investment Manager summarizes decision',
-    icon: '⚡',
+    icon: '',
     isDefault: true
   },
   {
     id: 'realtime_debate',
     name: t.stockDetail.realtimeDebate,
     description: t.stockDetail.realtimeDebateDesc || 'Four agents real-time dialogue, Investment Manager moderates, Bull/Bear alternate',
-    icon: '🎭'
+    icon: '',
   },
   {
     id: 'quick_analysis',
     name: t.stockDetail.quickAnalysis,
     description: t.stockDetail.quickAnalysisDesc || 'Single analyst quick recommendation, suitable for time-sensitive scenarios',
-    icon: '🚀'
+    icon: '',
   }
 ]
 
@@ -342,23 +342,23 @@ export const DebateModeSelector: React.FC<{
   const t = useGlobalI18n()
   const DEBATE_MODES = getDebateModes(t)
   return (
-    <div className="flex gap-2">
+    <div className="inline-flex flex-wrap gap-1.5 rounded-lg border border-[var(--fh-border)] bg-[var(--fh-surface-muted)] p-1">
       {DEBATE_MODES.map((mode) => (
         <button
           key={mode.id}
           onClick={() => onChange(mode.id)}
           disabled={disabled}
           className={`
-            px-3 py-1.5 rounded-lg text-sm font-medium transition-all
+            rounded-md px-3 py-1 text-xs font-medium transition-all
             ${value === mode.id
-              ? 'bg-blue-100 text-blue-700 border border-blue-300'
-              : 'bg-gray-100 text-gray-600 border border-transparent hover:bg-gray-200'
+              ? 'border border-[var(--fh-accent-border)] bg-[var(--fh-surface)] text-[var(--fh-accent)] shadow-xs'
+              : 'border border-transparent text-[var(--fh-text-secondary)] hover:text-[var(--fh-text)]'
             }
             ${disabled ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'}
           `}
           title={mode.description}
         >
-          <span className="mr-1">{mode.icon}</span>
+          {mode.icon ? <span className="mr-1">{mode.icon}</span> : null}
           {mode.name}
         </button>
       ))}

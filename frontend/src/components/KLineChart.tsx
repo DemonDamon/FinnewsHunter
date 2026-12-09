@@ -9,6 +9,7 @@ import type { Chart } from 'klinecharts'
 import type { KLineDataPoint } from '@/types/api'
 import { cn } from '@/lib/utils'
 import { useLanguageStore } from '@/store/useLanguageStore'
+import { hexToRgba, tokensFor, useAppearanceMode } from '@/theme/appearance'
 
 // 注册语言包（使用动态语言）
 const registerKLineLocales = () => {
@@ -68,7 +69,6 @@ interface KLineChartProps {
   showVolume?: boolean
   showMA?: boolean
   showMACD?: boolean
-  theme?: 'light' | 'dark'
   period?: 'daily' | '1m' | '5m' | '15m' | '30m' | '60m'  // 添加周期参数
 }
 
@@ -79,10 +79,10 @@ export default function KLineChart({
   showVolume = true,
   showMA = true,
   showMACD = false,
-  theme = 'light',
   period = 'daily',
 }: KLineChartProps) {
   const { lang } = useLanguageStore()
+  const mode = useAppearanceMode()
   const containerRef = useRef<HTMLDivElement>(null)
   const chartRef = useRef<Chart | null>(null)
   const [isInitialized, setIsInitialized] = useState(false)
@@ -113,41 +113,42 @@ export default function KLineChart({
       chartRef.current = null
     }
 
-    // 中国 A 股风格样式：红涨绿跌
+    const appearance = tokensFor(mode)
+    // 中国 A 股风格样式：红涨绿跌，颜色来自共享外观 token
     const styles = {
       grid: {
         show: true,
         horizontal: {
           show: true,
           size: 1,
-          color: theme === 'dark' ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.06)',
+          color: appearance.grid,
           style: 'dashed' as const,
         },
         vertical: {
           show: true,
           size: 1,
-          color: theme === 'dark' ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.06)',
+          color: appearance.grid,
           style: 'dashed' as const,
         },
       },
       candle: {
         type: 'candle_solid' as const,
         bar: {
-          upColor: '#EF5350',      // 红色涨
-          downColor: '#26A69A',    // 绿色跌
-          noChangeColor: '#888888',
-          upBorderColor: '#EF5350',
-          downBorderColor: '#26A69A',
-          noChangeBorderColor: '#888888',
-          upWickColor: '#EF5350',
-          downWickColor: '#26A69A',
-          noChangeWickColor: '#888888',
+          upColor: appearance.up,
+          downColor: appearance.down,
+          noChangeColor: appearance.flat,
+          upBorderColor: appearance.up,
+          downBorderColor: appearance.down,
+          noChangeBorderColor: appearance.flat,
+          upWickColor: appearance.up,
+          downWickColor: appearance.down,
+          noChangeWickColor: appearance.flat,
         },
         priceMark: {
           show: true,
           high: {
             show: true,
-            color: theme === 'dark' ? '#D9D9D9' : '#333333',
+            color: appearance.text,
             textOffset: 5,
             textSize: 10,
             textFamily: 'Helvetica Neue',
@@ -155,7 +156,7 @@ export default function KLineChart({
           },
           low: {
             show: true,
-            color: theme === 'dark' ? '#D9D9D9' : '#333333',
+            color: appearance.text,
             textOffset: 5,
             textSize: 10,
             textFamily: 'Helvetica Neue',
@@ -163,9 +164,9 @@ export default function KLineChart({
           },
           last: {
             show: true,
-            upColor: '#EF5350',
-            downColor: '#26A69A',
-            noChangeColor: '#888888',
+            upColor: appearance.up,
+            downColor: appearance.down,
+            noChangeColor: appearance.flat,
             line: {
               show: true,
               style: 'dashed' as const,
@@ -196,9 +197,9 @@ export default function KLineChart({
       },
       indicator: {
         ohlc: {
-          upColor: '#EF5350',
-          downColor: '#26A69A',
-          noChangeColor: '#888888',
+          upColor: appearance.up,
+          downColor: appearance.down,
+          noChangeColor: appearance.flat,
         },
         bars: [
           {
@@ -206,17 +207,17 @@ export default function KLineChart({
             borderStyle: 'solid' as const,
             borderSize: 1,
             borderDashedValue: [2, 2],
-            upColor: 'rgba(239, 83, 80, 0.7)',
-            downColor: 'rgba(38, 166, 154, 0.7)',
-            noChangeColor: '#888888',
+            upColor: hexToRgba(appearance.up, 0.7),
+            downColor: hexToRgba(appearance.down, 0.7),
+            noChangeColor: appearance.flat,
           },
         ],
         lines: [
-          { style: 'solid' as const, smooth: false, size: 1, dashedValue: [2, 2], color: '#FF9600' },
-          { style: 'solid' as const, smooth: false, size: 1, dashedValue: [2, 2], color: '#9D65C9' },
-          { style: 'solid' as const, smooth: false, size: 1, dashedValue: [2, 2], color: '#2196F3' },
-          { style: 'solid' as const, smooth: false, size: 1, dashedValue: [2, 2], color: '#E91E63' },
-          { style: 'solid' as const, smooth: false, size: 1, dashedValue: [2, 2], color: '#00BCD4' },
+          { style: 'solid' as const, smooth: false, size: 1, dashedValue: [2, 2], color: appearance.series[0] },
+          { style: 'solid' as const, smooth: false, size: 1, dashedValue: [2, 2], color: appearance.series[1] },
+          { style: 'solid' as const, smooth: false, size: 1, dashedValue: [2, 2], color: appearance.series[2] },
+          { style: 'solid' as const, smooth: false, size: 1, dashedValue: [2, 2], color: appearance.series[3] },
+          { style: 'solid' as const, smooth: false, size: 1, dashedValue: [2, 2], color: appearance.series[4] },
         ],
       },
       xAxis: {
@@ -224,12 +225,12 @@ export default function KLineChart({
         size: 'auto' as const,
         axisLine: {
           show: true,
-          color: theme === 'dark' ? 'rgba(255,255,255,0.15)' : 'rgba(0,0,0,0.1)',
+          color: appearance.axis,
           size: 1,
         },
         tickText: {
           show: true,
-          color: theme === 'dark' ? '#D9D9D9' : '#666666',
+          color: appearance.axisText,
           family: 'Helvetica Neue',
           weight: 'normal',
           size: 11,
@@ -238,7 +239,7 @@ export default function KLineChart({
           show: true,
           size: 1,
           length: 3,
-          color: theme === 'dark' ? 'rgba(255,255,255,0.15)' : 'rgba(0,0,0,0.1)',
+          color: appearance.axis,
         },
       },
       yAxis: {
@@ -250,12 +251,12 @@ export default function KLineChart({
         reverse: false,
         axisLine: {
           show: true,
-          color: theme === 'dark' ? 'rgba(255,255,255,0.15)' : 'rgba(0,0,0,0.1)',
+          color: appearance.axis,
           size: 1,
         },
         tickText: {
           show: true,
-          color: theme === 'dark' ? '#D9D9D9' : '#666666',
+          color: appearance.axisText,
           family: 'Helvetica Neue',
           weight: 'normal',
           size: 11,
@@ -264,7 +265,7 @@ export default function KLineChart({
           show: true,
           size: 1,
           length: 3,
-          color: theme === 'dark' ? 'rgba(255,255,255,0.15)' : 'rgba(0,0,0,0.1)',
+          color: appearance.axis,
         },
       },
       crosshair: {
@@ -276,7 +277,7 @@ export default function KLineChart({
             style: 'dashed' as const,
             dashedValue: [4, 2],
             size: 1,
-            color: theme === 'dark' ? 'rgba(255,255,255,0.3)' : 'rgba(0,0,0,0.2)',
+            color: appearance.crosshair,
           },
           text: {
             show: true,
@@ -288,13 +289,13 @@ export default function KLineChart({
             borderStyle: 'solid' as const,
             borderDashedValue: [2, 2],
             borderSize: 1,
-            borderColor: theme === 'dark' ? 'rgba(255,255,255,0.15)' : 'rgba(0,0,0,0.1)',
+            borderColor: appearance.axis,
             borderRadius: 2,
             paddingLeft: 4,
             paddingRight: 4,
             paddingTop: 2,
             paddingBottom: 2,
-            backgroundColor: theme === 'dark' ? 'rgba(35,35,35,0.95)' : 'rgba(50,50,50,0.9)',
+            backgroundColor: appearance.tagBg,
           },
         },
         vertical: {
@@ -304,7 +305,7 @@ export default function KLineChart({
             style: 'dashed' as const,
             dashedValue: [4, 2],
             size: 1,
-            color: theme === 'dark' ? 'rgba(255,255,255,0.3)' : 'rgba(0,0,0,0.2)',
+            color: appearance.crosshair,
           },
           text: {
             show: true,
@@ -316,13 +317,13 @@ export default function KLineChart({
             borderStyle: 'solid' as const,
             borderDashedValue: [2, 2],
             borderSize: 1,
-            borderColor: theme === 'dark' ? 'rgba(255,255,255,0.15)' : 'rgba(0,0,0,0.1)',
+            borderColor: appearance.axis,
             borderRadius: 2,
             paddingLeft: 4,
             paddingRight: 4,
             paddingTop: 2,
             paddingBottom: 2,
-            backgroundColor: theme === 'dark' ? 'rgba(35,35,35,0.95)' : 'rgba(50,50,50,0.9)',
+            backgroundColor: appearance.tagBg,
           },
         },
       },
@@ -397,7 +398,7 @@ export default function KLineChart({
         chartRef.current = null
       }
     }
-  }, [theme, showVolume, showMA, showMACD, period, lang, data, formatData])
+  }, [mode, showVolume, showMA, showMACD, period, lang, data, formatData])
 
   // 更新数据 - 当图表初始化完成且有数据时应用
   useEffect(() => {
@@ -414,7 +415,7 @@ export default function KLineChart({
   return (
     <div
       ref={containerRef}
-      className={cn('w-full rounded-lg overflow-hidden bg-white', className)}
+      className={cn('w-full rounded-lg overflow-hidden bg-[var(--fh-surface)]', className)}
       style={{ height }}
     />
   )
@@ -438,7 +439,6 @@ export function MiniKLineChart({
       showVolume={false}
       showMA={false}
       showMACD={false}
-      theme="light"
     />
   )
 }

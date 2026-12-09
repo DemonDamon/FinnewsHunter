@@ -313,24 +313,10 @@ export default function StockAnalysisPage() {
 
   // 获取新闻卡片样式（根据情感分数）
   const getNewsCardStyle = (sentiment: number | null) => {
-    const baseStyle = "flex flex-col transition-all duration-300 border min-w-0 h-full hover:shadow-lg hover:-translate-y-1 cursor-pointer"
-    
-    if (sentiment === null) {
-      return `${baseStyle} bg-white border-gray-200 hover:border-blue-300`
-    }
-
-    if (sentiment > 0.1) {
-      // 利好：绿色渐变
-      return `${baseStyle} bg-gradient-to-br from-emerald-50 to-white border-emerald-200 hover:border-emerald-400 hover:shadow-emerald-200/60`
-    }
-    
-    if (sentiment < -0.1) {
-      // 利空：红色渐变
-      return `${baseStyle} bg-gradient-to-br from-rose-50 to-white border-rose-200 hover:border-rose-400 hover:shadow-rose-200/60`
-    }
-
-    // 中性：蓝灰色渐变
-    return `${baseStyle} bg-gradient-to-br from-slate-50 to-white border-slate-200 hover:border-slate-400 hover:shadow-slate-200/60`
+    const baseStyle = "flex cursor-pointer flex-col border-x-0 border-t-0 bg-transparent shadow-none"
+    if (sentiment != null && sentiment > 0.1) return `${baseStyle} border-l-2 border-l-[var(--fh-up)]`
+    if (sentiment != null && sentiment < -0.1) return `${baseStyle} border-l-2 border-l-[var(--fh-down)]`
+    return baseStyle
   }
 
   // 获取情感趋势
@@ -1102,63 +1088,62 @@ export default function StockAnalysisPage() {
   }
 
   return (
-    <div className="p-6 space-y-6 bg-gradient-to-br from-slate-50 to-blue-50 min-h-screen">
+    <div className="mx-auto min-h-full max-w-[1360px] space-y-6 bg-[var(--fh-bg)] px-6 py-6 text-[var(--fh-text)] sm:px-8">
       {/* 顶部标题区 */}
-      <div className="flex items-center justify-between gap-4 flex-wrap">
-        <div className="flex items-center gap-6">
+      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[var(--fh-border)] pb-4">
         <div>
           <div className="flex items-center gap-3">
-            <h1 className="text-3xl font-bold tracking-tight text-gray-900">
+            <h1 className="font-editorial text-2xl font-semibold tracking-tight text-[var(--fh-text)]">
               {stockName}
             </h1>
-            <Badge variant="outline" className="text-base px-3 py-1 bg-white">
+            <Badge
+              variant="outline"
+              className="font-mono-num border-[var(--fh-border)] bg-[var(--fh-surface)] px-2 py-0.5 text-xs font-semibold text-[var(--fh-text)]"
+            >
               {stockCode}
             </Badge>
           </div>
-          <p className="text-muted-foreground mt-1 flex items-center gap-2">
-            <Activity className="w-4 h-4" />
+          <p className="mt-1 flex items-center gap-1.5 text-xs text-[var(--fh-text-secondary)]">
+            <Activity className="h-3.5 w-3.5" />
             {t.stockDetail.title}
           </p>
         </div>
-        </div>
-        
-        <div className="flex items-center gap-3">
-          {/* 历史记录按钮 */}
+
+        <div className="flex items-center gap-2.5">
           {historySessions.length > 0 && (
             <Button
               variant="outline"
               size="sm"
               onClick={() => setShowHistorySidebar(true)}
-              className="gap-2 hover:bg-indigo-50 border-indigo-200 text-indigo-600"
+              className="h-9 gap-2 rounded-lg border-[var(--fh-accent-border)] bg-[var(--fh-accent-soft)] text-xs font-medium text-[var(--fh-accent)] hover:bg-[var(--fh-accent-soft)]/80"
             >
-              <History className="w-4 h-4" />
+              <History className="h-3.5 w-3.5" />
               {t.stockDetail.history} ({historySessions.length})
             </Button>
           )}
-          {/* 返回按钮 */}
-            <Button
-              variant="outline"
-              size="sm"
+          <Button
+            variant="outline"
+            size="sm"
             onClick={() => navigate('/stock')}
-            className="gap-2 hover:bg-gray-100"
-        >
-            <ArrowLeft className="w-4 h-4" />
+            className="h-9 gap-2 rounded-lg border-[var(--fh-border)] bg-[var(--fh-surface)] text-xs font-medium text-[var(--fh-text)] hover:bg-[var(--fh-surface-hover)]"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" />
             {t.stockDetail.backToSearch}
-        </Button>
+          </Button>
         </div>
       </div>
 
       {/* 知识图谱卡片 */}
       {showKnowledgeGraph && knowledgeGraph && knowledgeGraph.graph_exists && (
-        <Card className="bg-gradient-to-r from-purple-50 to-blue-50 border-purple-200">
+        <Card className="border-[var(--fh-accent-border)]">
           <CardHeader>
             <div className="flex items-start justify-between">
               <div>
-                <CardTitle className="flex items-center gap-2 text-purple-800">
-                  <Network className="w-5 h-5 text-purple-600" />
+                <CardTitle className="flex items-center gap-2 text-[var(--fh-text)]">
+                  <Network className="h-4 w-4 text-[var(--fh-accent)]" />
                   {t.stockDetail.knowledgeGraph}
                 </CardTitle>
-                <CardDescription className="mt-1.5">
+                <CardDescription className="mt-1">
                   {t.stockDetail.knowledgeGraphDesc}
                 </CardDescription>
               </div>
@@ -1169,7 +1154,7 @@ export default function StockAnalysisPage() {
                 className="h-8 px-2"
                 title="刷新图谱"
               >
-                <RefreshCw className={`w-3.5 h-3.5 ${kgLoading ? 'animate-spin' : ''}`} />
+                <RefreshCw className={`h-3.5 w-3.5 text-[var(--fh-accent)] ${kgLoading ? 'animate-spin' : ''}`} />
               </Button>
             </div>
           </CardHeader>
@@ -1246,90 +1231,102 @@ export default function StockAnalysisPage() {
         </Card>
       )}
 
-      {/* 概览卡片 */}
-      <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-        <Card className="bg-white/80 backdrop-blur-sm border-blue-100">
-          <CardContent className="pt-6">
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="text-sm text-muted-foreground">{t.stockDetail.relatedNews}</p>
-                <p className="text-2xl font-bold text-blue-600">
-                  {overview?.total_news || 0}
-                </p>
-              </div>
-              <Newspaper className="w-8 h-8 text-blue-500/50" />
+      {(overview?.total_news ?? 0) > 0 && (
+        <div className="fh-panel grid grid-cols-2 divide-y divide-[var(--fh-border)] overflow-hidden rounded-xl md:grid-cols-4 md:divide-x md:divide-y-0">
+          <div className="px-5 py-4">
+            <div className="flex items-center justify-between text-[11px] font-medium uppercase tracking-[0.08em] text-[var(--fh-text-secondary)]">
+              <span>{t.stockDetail.relatedNews}</span>
+              <Newspaper className="h-3.5 w-3.5 text-[var(--fh-accent)]" />
             </div>
-            <p className="text-xs text-muted-foreground mt-2">
+            <div className="font-mono-num mt-2 text-2xl font-semibold text-[var(--fh-text)]">
+              {overview?.total_news || 0}
+            </div>
+            <div className="mt-1 text-[11px] text-[var(--fh-text-secondary)]">
               {t.stockDetail.analyzed} {overview?.analyzed_news || 0} {t.stockDetail.items}
-            </p>
-          </CardContent>
-        </Card>
-
-        <Card className="bg-white/80 backdrop-blur-sm border-emerald-100">
-          <CardContent className="pt-6">
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="text-sm text-muted-foreground">{t.stockDetail.overallSentiment}</p>
-                <p className={`text-2xl font-bold text-${getSentimentColor(overview?.avg_sentiment ?? null)}-600`}>
-                  {overview?.avg_sentiment != null 
-                    ? (overview.avg_sentiment > 0 ? '+' : '') + overview.avg_sentiment.toFixed(2)
-                    : '--'}
-                </p>
-              </div>
-              <BarChart3 className={`w-8 h-8 text-${getSentimentColor(overview?.avg_sentiment || null)}-500/50`} />
             </div>
-            <p className="text-xs text-muted-foreground mt-2">
-              {getSentimentLabel(overview?.avg_sentiment || null)}
-            </p>
-          </CardContent>
-        </Card>
+          </div>
 
-        <Card className="bg-white/80 backdrop-blur-sm border-purple-100">
-          <CardContent className="pt-6">
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="text-sm text-muted-foreground">{t.stockDetail.recent7d}</p>
-                <p className={`text-2xl font-bold text-${getSentimentColor(overview?.recent_sentiment ?? null)}-600`}>
-                  {overview?.recent_sentiment != null
-                    ? (overview.recent_sentiment > 0 ? '+' : '') + overview.recent_sentiment.toFixed(2)
-                    : '--'}
-                </p>
-              </div>
+          <div className="px-5 py-4">
+            <div className="flex items-center justify-between text-[11px] font-medium uppercase tracking-[0.08em] text-[var(--fh-text-secondary)]">
+              <span>{t.stockDetail.overallSentiment}</span>
+              <BarChart3 className="h-3.5 w-3.5 text-[var(--fh-accent)]" />
+            </div>
+            <div
+              className="font-mono-num mt-2 text-2xl font-semibold"
+              style={{
+                color:
+                  overview?.avg_sentiment != null && overview.avg_sentiment > 0.1
+                    ? 'var(--fh-up)'
+                    : overview?.avg_sentiment != null && overview.avg_sentiment < -0.1
+                    ? 'var(--fh-down)'
+                    : 'var(--fh-text)',
+              }}
+            >
+              {overview?.avg_sentiment != null
+                ? (overview.avg_sentiment > 0 ? '+' : '') + overview.avg_sentiment.toFixed(2)
+                : '--'}
+            </div>
+            <div className="mt-1 text-[11px] text-[var(--fh-text-secondary)]">
+              {getSentimentLabel(overview?.avg_sentiment || null)}
+            </div>
+          </div>
+
+          <div className="px-5 py-4">
+            <div className="flex items-center justify-between text-[11px] font-medium uppercase tracking-[0.08em] text-[var(--fh-text-secondary)]">
+              <span>{t.stockDetail.recent7d}</span>
               {getTrendIcon(overview?.sentiment_trend || 'stable')}
             </div>
-            <p className="text-xs text-muted-foreground mt-2 flex items-center gap-1">
-              {t.stockDetail.trend}：
-              {overview?.sentiment_trend === 'up' && <span className="text-emerald-600">{t.stockDetail.up} ↑</span>}
-              {overview?.sentiment_trend === 'down' && <span className="text-rose-600">{t.stockDetail.down} ↓</span>}
-              {overview?.sentiment_trend === 'stable' && <span className="text-gray-600">{t.stockDetail.stable} →</span>}
-            </p>
-          </CardContent>
-        </Card>
-
-        <Card className="bg-white/80 backdrop-blur-sm border-orange-100">
-          <CardContent className="pt-6">
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="text-sm text-muted-foreground">{t.stockDetail.latestNews}</p>
-                <p className="text-lg font-medium text-gray-700">
-                  {overview?.last_news_time 
-                    ? formatRelativeTime(overview.last_news_time, t.time)
-                    : t.stockDetail.none}
-                </p>
-              </div>
-              <Calendar className="w-8 h-8 text-orange-500/50" />
+            <div
+              className="font-mono-num mt-2 text-2xl font-semibold"
+              style={{
+                color:
+                  overview?.recent_sentiment != null && overview.recent_sentiment > 0.1
+                    ? 'var(--fh-up)'
+                    : overview?.recent_sentiment != null && overview.recent_sentiment < -0.1
+                    ? 'var(--fh-down)'
+                    : 'var(--fh-text)',
+              }}
+            >
+              {overview?.recent_sentiment != null
+                ? (overview.recent_sentiment > 0 ? '+' : '') + overview.recent_sentiment.toFixed(2)
+                : '--'}
             </div>
-          </CardContent>
-        </Card>
-      </div>
+            <div className="mt-1 flex items-center gap-1 text-[11px] text-[var(--fh-text-secondary)]">
+              <span>{t.stockDetail.trend}：</span>
+              {overview?.sentiment_trend === 'up' && (
+                <span className="font-medium text-[var(--fh-up)]">{t.stockDetail.up} ↑</span>
+              )}
+              {overview?.sentiment_trend === 'down' && (
+                <span className="font-medium text-[var(--fh-down)]">{t.stockDetail.down} ↓</span>
+              )}
+              {overview?.sentiment_trend === 'stable' && (
+                <span>{t.stockDetail.stable} →</span>
+              )}
+            </div>
+          </div>
+
+          <div className="px-5 py-4">
+            <div className="flex items-center justify-between text-[11px] font-medium uppercase tracking-[0.08em] text-[var(--fh-text-secondary)]">
+              <span>{t.stockDetail.latestNews}</span>
+              <Calendar className="h-3.5 w-3.5 text-[var(--fh-accent)]" />
+            </div>
+            <div className="font-mono-num mt-2.5 text-lg font-semibold text-[var(--fh-text)]">
+              {overview?.last_news_time
+                ? formatRelativeTime(overview.last_news_time, t.time)
+                : t.stockDetail.none}
+            </div>
+            <div className="mt-1 text-[11px] text-[var(--fh-text-secondary)]">最近情报收录</div>
+          </div>
+        </div>
+      )}
 
           {/* K线图 */}
-          <Card className="bg-white/90">
+          <Card>
             <CardHeader className="pb-2">
               <div className="flex items-center justify-between flex-wrap gap-4">
                 <div>
-              <CardTitle className="flex items-center gap-2">
-                <TrendingUp className="w-5 h-5 text-blue-500" />
+              <CardTitle className="flex items-center gap-2 text-[var(--fh-text)]">
+                <TrendingUp className="h-4 w-4 text-[var(--fh-accent)]" />
                     {t.stockDetail.kline}
               </CardTitle>
               <CardDescription>
@@ -1382,10 +1379,10 @@ export default function StockAnalysisPage() {
                     variant={klinePeriod === option.value ? 'default' : 'ghost'}
                     size="sm"
                     onClick={() => setKlinePeriod(option.value)}
-                    className={`h-7 px-3 text-xs ${
-                      klinePeriod === option.value 
-                        ? 'bg-blue-600 hover:bg-blue-700' 
-                        : 'hover:bg-gray-100'
+                    className={`h-7 px-3 text-xs rounded-md ${
+                      klinePeriod === option.value
+                        ? 'bg-[var(--fh-ink-panel)] text-[var(--fh-ink-panel-text)] hover:opacity-90'
+                        : 'text-[var(--fh-text-secondary)] hover:bg-[var(--fh-surface-muted)] hover:text-[var(--fh-text)]'
                     }`}
                   >
                     {option.label}
@@ -1406,10 +1403,10 @@ export default function StockAnalysisPage() {
                         size="sm"
                         onClick={() => setKlineAdjust(option.value)}
                         title={option.tip}
-                        className={`h-7 px-3 text-xs ${
-                          klineAdjust === option.value 
-                            ? 'bg-amber-600 hover:bg-amber-700' 
-                            : 'hover:bg-gray-100'
+                        className={`h-7 px-3 text-xs rounded-md ${
+                          klineAdjust === option.value
+                            ? 'border border-[var(--fh-accent-border)] bg-[var(--fh-accent-soft)] text-[var(--fh-accent)] hover:bg-[var(--fh-accent-soft)]'
+                            : 'text-[var(--fh-text-secondary)] hover:bg-[var(--fh-surface-muted)] hover:text-[var(--fh-text)]'
                         }`}
                       >
                         {option.label}
@@ -1442,7 +1439,6 @@ export default function StockAnalysisPage() {
                   showVolume={true}
                   showMA={klinePeriod === 'daily'}
                   showMACD={false}
-                  theme="light"
                   period={klinePeriod}
                 />
               ) : (
@@ -1765,22 +1761,32 @@ export default function StockAnalysisPage() {
       {/* Bull vs Bear 辩论 */}
         <div className="space-y-6">
           {/* 触发辩论按钮 */}
-          <Card className="bg-gradient-to-r from-emerald-50 to-rose-50 border-none">
-            <CardContent className="py-6">
+          <Card className="overflow-hidden">
+            <CardContent className="py-5">
               <div className="flex flex-col gap-4">
-                <div className="flex items-center justify-between">
+                <div className="flex flex-wrap items-center justify-between gap-4">
                   <div className="flex items-center gap-4">
                     <div className="flex -space-x-2">
-                      <div className="w-12 h-12 rounded-full bg-emerald-500 flex items-center justify-center text-white shadow-lg">
-                        <ThumbsUp className="w-6 h-6" />
+                      <div
+                        className="flex h-11 w-11 items-center justify-center rounded-full text-white ring-2 ring-[var(--fh-surface)]"
+                        style={{ backgroundColor: 'var(--fh-up)' }}
+                        title="看多研究员"
+                      >
+                        <ThumbsUp className="h-5 w-5" />
                       </div>
-                      <div className="w-12 h-12 rounded-full bg-rose-500 flex items-center justify-center text-white shadow-lg">
-                        <ThumbsDown className="w-6 h-6" />
+                      <div
+                        className="flex h-11 w-11 items-center justify-center rounded-full text-white ring-2 ring-[var(--fh-surface)]"
+                        style={{ backgroundColor: 'var(--fh-down)' }}
+                        title="看空研究员"
+                      >
+                        <ThumbsDown className="h-5 w-5" />
                       </div>
                     </div>
                     <div>
-                      <h3 className="font-semibold text-gray-900">{t.stockDetail.bullBear}</h3>
-                      <p className="text-sm text-gray-500">
+                      <h3 className="font-editorial text-lg font-semibold text-[var(--fh-text)]">
+                        {t.stockDetail.bullBear}
+                      </h3>
+                      <p className="mt-0.5 text-xs text-[var(--fh-text-secondary)]">
                         {t.stockDetail.bullBearDesc}
                       </p>
                     </div>
@@ -1788,24 +1794,26 @@ export default function StockAnalysisPage() {
                   <Button
                     onClick={handleStartDebate}
                     disabled={isStreaming || debateMutation.isPending}
-                    className="bg-gradient-to-r from-emerald-500 to-rose-500 hover:from-emerald-600 hover:to-rose-600"
+                    className="h-10 rounded-lg bg-[var(--fh-ink-panel)] px-5 text-xs font-semibold text-[var(--fh-ink-panel-text)] hover:opacity-90"
                   >
                     {isStreaming || debateMutation.isPending ? (
                       <>
-                        <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                        <Loader2 className="mr-2 h-4 w-4 animate-spin text-[var(--fh-accent)]" />
                         {t.stockDetail.debating}
                       </>
                     ) : (
                       <>
-                        <Swords className="w-4 h-4 mr-2" />
+                        <Swords className="mr-2 h-4 w-4 text-[var(--fh-accent)]" />
                         {t.stockDetail.startDebate}
                       </>
                     )}
                   </Button>
                 </div>
                 {/* 辩论模式选择器 */}
-                <div className="flex items-center gap-3 pt-2 border-t border-gray-100">
-                  <span className="text-sm text-gray-500">{t.stockDetail.analysisMode}:</span>
+                <div className="flex flex-wrap items-center gap-3 border-t border-[var(--fh-border)] pt-3.5">
+                  <span className="text-xs font-medium text-[var(--fh-text-secondary)]">
+                    {t.stockDetail.analysisMode}:
+                  </span>
                   <DebateModeSelector
                     value={debateMode}
                     onChange={setDebateMode}
@@ -1827,9 +1835,9 @@ export default function StockAnalysisPage() {
                     <span className="text-sm text-blue-600 font-medium">
                       {streamPhase === 'start' && (t.stockDetail.history === '历史' ? '正在初始化...' : 'Initializing...')}
                       {streamPhase === 'data_collection' && (t.stockDetail.history === '历史' ? '📊 数据专员正在搜集资料...' : '📊 Data Collector is gathering materials...')}
-                      {streamPhase === 'analyzing' && `🚀 ${t.stockDetail.quickAnalysis || 'Quick Analysis'}...`}
-                      {streamPhase === 'parallel_analysis' && `⚡ Bull/Bear ${t.stockDetail.parallelAnalysis}...`}
-                      {streamPhase === 'debate' && `🎭 ${t.stockDetail.realtimeDebate}...`}
+                      {streamPhase === 'analyzing' && `${t.stockDetail.quickAnalysis || 'Quick Analysis'}...`}
+                      {streamPhase === 'parallel_analysis' && `Bull/Bear ${t.stockDetail.parallelAnalysis}...`}
+                      {streamPhase === 'debate' && `${t.stockDetail.realtimeDebate}...`}
                       {streamPhase === 'decision' && `⚖️ ${t.stockDetail.managerDecision}...`}
                       {streamPhase === 'complete' && (t.stockDetail.history === '历史' ? '✅ 分析完成' : '✅ Analysis Complete')}
                     </span>
@@ -1839,13 +1847,13 @@ export default function StockAnalysisPage() {
 
               {/* 快速分析模式 - 流式显示 */}
               {debateMode === 'quick_analysis' && (
-                <Card className="bg-gradient-to-r from-blue-50 to-cyan-50 border-none">
+                <Card className="border-[var(--fh-border)]">
                   <CardHeader className="pb-3">
                     <CardTitle className="flex items-center gap-2 text-blue-700">
                       <div className={`w-10 h-10 rounded-full bg-blue-100 flex items-center justify-center ${activeAgent === 'QuickAnalyst' ? 'animate-pulse ring-2 ring-blue-400' : ''}`}>
                         <Activity className="w-5 h-5 text-blue-600" />
                       </div>
-                      🚀 {t.stockDetail.quickAnalysis || 'Quick Analysis'}
+                      {t.stockDetail.quickAnalysis || 'Quick Analysis'}
                       {activeAgent === 'QuickAnalyst' && <span className="text-xs bg-blue-200 px-2 py-0.5 rounded animate-pulse">{t.stockDetail.history === '历史' ? '输出中...' : 'Outputting...'}</span>}
                     </CardTitle>
                     <CardDescription>
@@ -2045,7 +2053,7 @@ export default function StockAnalysisPage() {
                   </Card>
 
                   {/* 投资经理决策 - 流式 */}
-                  <Card className={`lg:col-span-2 bg-gradient-to-r from-blue-50 to-indigo-50 border-none ${activeAgent === 'InvestmentManager' ? 'ring-2 ring-indigo-400' : ''}`}>
+                  <Card className={`lg:col-span-2 border-[var(--fh-accent-border)] ${activeAgent === 'InvestmentManager' ? 'ring-2 ring-[var(--fh-accent)]' : ''}`}>
                     <CardHeader className="pb-3">
                       <div className="flex items-start justify-between gap-2">
                         <div className="flex-1">
@@ -2125,13 +2133,13 @@ export default function StockAnalysisPage() {
             <>
               {/* 快速分析结果 */}
               {debateResult.mode === 'quick_analysis' && debateResult.quick_analysis && (
-                <Card className="bg-gradient-to-br from-blue-50 to-cyan-50 border-blue-200">
+                <Card className="border-[var(--fh-border)]">
                   <CardHeader>
                     <CardTitle className="flex items-center gap-2 text-blue-800">
                       <div className="w-10 h-10 rounded-full bg-blue-100 flex items-center justify-center">
                         <Activity className="w-5 h-5 text-blue-600" />
                       </div>
-                      🚀 {t.stockDetail.quickAnalysis} {t.stockDetail.result}
+                      {t.stockDetail.quickAnalysis} {t.stockDetail.result}
                     </CardTitle>
                     <CardDescription className="flex items-center gap-4">
                       <span>
@@ -2182,7 +2190,7 @@ export default function StockAnalysisPage() {
                   />
                   {/* 投资经理决策摘要 */}
                   {debateResult.final_decision && (
-                    <Card className="bg-gradient-to-br from-blue-50 to-purple-50 border-blue-200">
+                    <Card className="border-[var(--fh-accent-border)]">
                       <CardHeader>
                         <CardTitle className="flex items-center gap-2 text-blue-800">
                           <div className="w-10 h-10 rounded-full bg-blue-100 flex items-center justify-center">
@@ -2335,7 +2343,7 @@ export default function StockAnalysisPage() {
                   </Card>
 
                   {/* 最终决策 */}
-                  <Card className="lg:col-span-2 bg-gradient-to-br from-blue-50 to-purple-50 border-blue-200">
+                  <Card className="lg:col-span-2 border-[var(--fh-accent-border)]">
                     <CardHeader>
                       <div className="flex items-start justify-between gap-2">
                         <div className="flex-1">

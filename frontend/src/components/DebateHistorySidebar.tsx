@@ -191,10 +191,10 @@ const DebateHistorySidebar: React.FC<DebateHistorySidebarProps> = ({
         )}
       >
         {/* 头部 */}
-        <div className="flex items-center justify-between px-4 py-3 border-b border-gray-100 bg-gradient-to-r from-indigo-50 to-purple-50">
-          <div className="flex items-center gap-2">
-            <div className="w-8 h-8 rounded-full bg-indigo-100 flex items-center justify-center">
-              <History className="w-4 h-4 text-indigo-600" />
+        <div className="flex items-center justify-between border-b border-[var(--fh-border)] bg-[var(--fh-surface-muted)]/60 px-4 py-3">
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--fh-accent-border)] bg-[var(--fh-accent-soft)]">
+              <History className="h-4 w-4 text-[var(--fh-accent)]" />
             </div>
             <div>
               <h3 className="font-semibold text-gray-900 text-sm">{t.debateHistory.history}</h3>
