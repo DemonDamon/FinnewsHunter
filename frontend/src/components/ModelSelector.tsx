@@ -9,22 +9,20 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
-import { ChevronDown, Check, AlertCircle } from 'lucide-react'
+import { ChevronDown, Check, AlertCircle, Cpu } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { llmApi } from '@/lib/api-client'
 import { useGlobalI18n, useLanguageStore } from '@/store/useLanguageStore'
 
-// 模型配置
 export interface ModelConfig {
   provider: string
   model: string
 }
 
-// Provider 和 Model 的国际化映射
 const PROVIDER_I18N: Record<string, { labelZh: string; labelEn: string }> = {
   bailian: {
     labelZh: '百炼（阿里云）',
-    labelEn: 'Bailian (Alibaba Cloud)',
+    labelEn: 'Bailian (Alibaba)',
   },
   openai: {
     labelZh: 'OpenAI',
@@ -45,26 +43,11 @@ const PROVIDER_I18N: Record<string, { labelZh: string; labelEn: string }> = {
 }
 
 const MODEL_DESCRIPTION_I18N: Record<string, { descZh: string; descEn: string }> = {
-  bailian: {
-    descZh: '百炼 模型',
-    descEn: 'Bailian Model',
-  },
-  openai: {
-    descZh: 'OpenAI 模型',
-    descEn: 'OpenAI Model',
-  },
-  deepseek: {
-    descZh: 'DeepSeek 模型',
-    descEn: 'DeepSeek Model',
-  },
-  kimi: {
-    descZh: 'Kimi 模型',
-    descEn: 'Kimi Model',
-  },
-  zhipu: {
-    descZh: '智谱 模型',
-    descEn: 'Zhipu Model',
-  },
+  bailian: { descZh: '百炼 模型', descEn: 'Bailian Model' },
+  openai: { descZh: 'OpenAI 模型', descEn: 'OpenAI Model' },
+  deepseek: { descZh: 'DeepSeek 模型', descEn: 'DeepSeek Model' },
+  kimi: { descZh: 'Kimi 模型', descEn: 'Kimi Model' },
+  zhipu: { descZh: '智谱 模型', descEn: 'Zhipu Model' },
 }
 
 const DEFAULT_CONFIG: ModelConfig = {
@@ -76,32 +59,30 @@ export default function ModelSelector() {
   const t = useGlobalI18n()
   const { lang } = useLanguageStore()
   const [config, setConfig] = useState<ModelConfig>(DEFAULT_CONFIG)
-  
-  // 从后端 API 动态加载可用厂商和模型
+
   const { data: llmConfig, isLoading, isError } = useQuery({
     queryKey: ['llm-config'],
     queryFn: llmApi.getConfig,
-    staleTime: 5 * 60 * 1000, // 缓存 5 分钟
+    staleTime: 5 * 60 * 1000,
     retry: 1,
   })
-  
-  // 国际化处理：将后端返回的 provider 和 model 数据转换为国际化文本
+
   const providers = useMemo(() => {
     if (!llmConfig?.providers) return []
-    return llmConfig.providers.map(provider => {
-      const providerI18n = PROVIDER_I18N[provider.value] || { 
-        labelZh: provider.label, 
-        labelEn: provider.label 
+    return llmConfig.providers.map((provider) => {
+      const providerI18n = PROVIDER_I18N[provider.value] || {
+        labelZh: provider.label,
+        labelEn: provider.label,
       }
-      const modelDescI18n = MODEL_DESCRIPTION_I18N[provider.value] || { 
-        descZh: `${provider.label} 模型`, 
-        descEn: `${provider.label} Model` 
+      const modelDescI18n = MODEL_DESCRIPTION_I18N[provider.value] || {
+        descZh: `${provider.label} 模型`,
+        descEn: `${provider.label} Model`,
       }
-      
+
       return {
         ...provider,
         label: lang === 'zh' ? providerI18n.labelZh : providerI18n.labelEn,
-        models: provider.models.map(model => ({
+        models: provider.models.map((model) => ({
           ...model,
           description: lang === 'zh' ? modelDescI18n.descZh : modelDescI18n.descEn,
         })),
@@ -109,7 +90,6 @@ export default function ModelSelector() {
     })
   }, [llmConfig?.providers, lang])
 
-  // 从 localStorage 加载配置
   useEffect(() => {
     const saved = localStorage.getItem('modelConfig')
     if (saved) {
@@ -121,11 +101,9 @@ export default function ModelSelector() {
     }
   }, [])
 
-  // 保存配置到 localStorage
   const saveConfig = (newConfig: ModelConfig) => {
     setConfig(newConfig)
     localStorage.setItem('modelConfig', JSON.stringify(newConfig))
-    // 触发全局事件，通知其他组件
     window.dispatchEvent(
       new CustomEvent('model-config-changed', { detail: newConfig })
     )
@@ -136,38 +114,48 @@ export default function ModelSelector() {
     (m) => m.value === config.model
   )
 
-  // 加载状态
   if (isLoading) {
     return (
       <div className="flex items-center">
-        <Button variant="outline" size="sm" disabled className="gap-2 h-10 rounded-lg px-3">
-          <span className="text-sm">{t.model.loading}</span>
+        <Button
+          variant="outline"
+          size="sm"
+          disabled
+          className="h-8 gap-2 rounded-lg border-[var(--fh-border)] bg-[var(--fh-surface)] px-3 text-xs text-[var(--fh-text-secondary)]"
+        >
+          <span>{t.model.loading}</span>
         </Button>
       </div>
     )
   }
 
-  // 后端未启动或接口不可达（与 API Key 是否配置无关）
   if (isError || (providers.length === 0 && !llmConfig)) {
     return (
       <div className="flex items-center">
-        <Button variant="outline" size="sm" disabled className="gap-2 h-10 rounded-lg px-3 border-orange-300">
-          <AlertCircle className="h-4 w-4 text-orange-500" />
-          <span className="text-sm text-orange-600">
-            {isError ? t.model.backendUnreachable : t.model.notConfigured}
-          </span>
+        <Button
+          variant="outline"
+          size="sm"
+          disabled
+          className="h-8 gap-1.5 rounded-lg border-[var(--fh-accent-border)] bg-[var(--fh-accent-soft)] px-2.5 text-xs text-[var(--fh-accent)]"
+        >
+          <AlertCircle className="h-3.5 w-3.5" />
+          <span>{isError ? t.model.backendUnreachable : t.model.notConfigured}</span>
         </Button>
       </div>
     )
   }
 
-  // 无可用厂商（后端返回空列表，通常是 .env 未配置任何模型厂商）
   if (providers.length === 0) {
     return (
       <div className="flex items-center">
-        <Button variant="outline" size="sm" disabled className="gap-2 h-10 rounded-lg px-3 border-orange-300">
-          <AlertCircle className="h-4 w-4 text-orange-500" />
-          <span className="text-sm text-orange-600">{t.model.notConfigured}</span>
+        <Button
+          variant="outline"
+          size="sm"
+          disabled
+          className="h-8 gap-1.5 rounded-lg border-[var(--fh-accent-border)] bg-[var(--fh-accent-soft)] px-2.5 text-xs text-[var(--fh-accent)]"
+        >
+          <AlertCircle className="h-3.5 w-3.5" />
+          <span>{t.model.notConfigured}</span>
         </Button>
       </div>
     )
@@ -177,42 +165,41 @@ export default function ModelSelector() {
     <div className="flex items-center">
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <Button
-            variant="outline"
-            size="sm"
-            className="gap-2 h-10 rounded-lg px-3 border-slate-200 bg-white shadow-sm hover:shadow-md transition-all"
+          <button
+            type="button"
+            className="inline-flex h-8 items-center gap-2 rounded-lg border border-[var(--fh-border)] bg-[var(--fh-surface)] px-2.5 text-left transition-colors hover:border-[var(--fh-border-strong)] hover:bg-[var(--fh-surface-hover)] focus:outline-none"
           >
-            <span className="text-base">{currentProvider?.icon || '📦'}</span>
-            <div className="flex flex-col items-start leading-tight">
-              <span className="text-[11px] text-slate-500">
-                {currentProvider?.label || t.model.selectModel}
-              </span>
-              <span className="text-sm font-semibold text-slate-900">
-                {currentModel?.label || config.model}
-              </span>
-            </div>
-            <ChevronDown className="h-4 w-4 opacity-60" />
-          </Button>
+            <Cpu className="h-3.5 w-3.5 shrink-0 text-[var(--fh-accent)]" />
+            <span className="hidden text-[11px] text-[var(--fh-text-secondary)] md:inline">
+              {currentProvider?.label || t.model.selectModel}
+            </span>
+            <span className="hidden h-3 w-px bg-[var(--fh-border)] md:inline-block" />
+            <span className="font-mono-num text-xs font-medium text-[var(--fh-text)]">
+              {currentModel?.label || config.model}
+            </span>
+            <ChevronDown className="h-3.5 w-3.5 text-[var(--fh-text-secondary)]" />
+          </button>
         </DropdownMenuTrigger>
         <DropdownMenuContent
           align="end"
-          className="w-96 max-h-[480px] overflow-y-auto border-slate-200 shadow-xl"
+          className="max-h-[460px] w-80 overflow-y-auto rounded-xl border border-[var(--fh-border)] bg-[var(--fh-surface)] p-1.5 text-[var(--fh-text)] shadow-xl"
         >
-          <DropdownMenuLabel className="text-xs text-slate-500">
+          <DropdownMenuLabel className="px-2.5 py-1.5 text-[11px] font-semibold uppercase tracking-[0.1em] text-[var(--fh-text-secondary)]">
             {t.model.selectTip}
           </DropdownMenuLabel>
-          <DropdownMenuSeparator />
+          <DropdownMenuSeparator className="bg-[var(--fh-border)]" />
 
           {providers.map((provider) => (
-            <div key={provider.value} className="px-1 py-1">
-              <DropdownMenuLabel className="text-xs text-slate-500 flex items-center gap-2">
-                <span className="text-base">{provider.icon}</span>
-                <span className="font-medium text-slate-700">{provider.label}</span>
+            <div key={provider.value} className="py-1">
+              <DropdownMenuLabel className="flex items-center gap-2 px-2.5 py-1 text-xs font-medium text-[var(--fh-text-secondary)]">
+                <span>{provider.label}</span>
                 {!provider.has_api_key && (
-                  <span className="text-xs text-orange-500 ml-auto">⚠️ {t.model.noApiKey}</span>
+                  <span className="ml-auto text-[11px] text-[var(--fh-accent)]">
+                    {t.model.noApiKey}
+                  </span>
                 )}
               </DropdownMenuLabel>
-              <div className="grid gap-1">
+              <div className="space-y-0.5 px-1">
                 {provider.models.map((model) => {
                   const isActive =
                     config.provider === provider.value &&
@@ -228,34 +215,37 @@ export default function ModelSelector() {
                       }
                       disabled={!provider.has_api_key}
                       className={cn(
-                        "flex items-start gap-3 rounded-lg border border-transparent px-3 py-3 transition-colors",
-                        !provider.has_api_key && "opacity-50 cursor-not-allowed",
+                        'flex cursor-pointer items-center justify-between rounded-lg px-2.5 py-2 transition-colors',
+                        !provider.has_api_key && 'cursor-not-allowed opacity-45',
                         isActive
-                          ? "border-primary/30 bg-primary/5"
-                          : "hover:bg-slate-50"
+                          ? 'bg-[var(--fh-accent-soft)] text-[var(--fh-text)]'
+                          : 'hover:bg-[var(--fh-surface-hover)]'
                       )}
                     >
-                      <div className="flex flex-1 flex-col">
-                        <div className="flex items-center gap-2">
-                          <span className="font-medium text-sm text-slate-900">
-                            {model.label}
-                          </span>
-                          {isActive && <Check className="h-4 w-4 text-primary" />}
-                        </div>
-                        <span className="text-xs text-slate-500">
+                      <div className="flex flex-col">
+                        <span className="font-mono-num text-xs font-semibold text-[var(--fh-text)]">
+                          {model.label}
+                        </span>
+                        <span className="text-[11px] text-[var(--fh-text-secondary)]">
                           {model.description}
                         </span>
                       </div>
+                      {isActive && (
+                        <Check className="h-3.5 w-3.5 shrink-0 text-[var(--fh-accent)]" />
+                      )}
                     </DropdownMenuItem>
                   )
                 })}
               </div>
-              <DropdownMenuSeparator className="my-2" />
+              <DropdownMenuSeparator className="my-1.5 bg-[var(--fh-border)]" />
             </div>
           ))}
 
-          <div className="px-3 py-2 text-xs text-slate-500 bg-slate-50 rounded-md mx-1">
-            {t.model.current}：{currentProvider?.label} · {currentModel?.label}
+          <div className="mx-1 rounded-lg bg-[var(--fh-surface-muted)] px-2.5 py-2 text-[11px] text-[var(--fh-text-secondary)]">
+            {t.model.current}：{currentProvider?.label} ·{' '}
+            <span className="font-mono-num font-medium text-[var(--fh-text)]">
+              {currentModel?.label}
+            </span>
           </div>
         </DropdownMenuContent>
       </DropdownMenu>
@@ -263,12 +253,10 @@ export default function ModelSelector() {
   )
 }
 
-// 导出 hook 供其他组件使用
 export function useModelConfig() {
   const [config, setConfig] = useState<ModelConfig>(DEFAULT_CONFIG)
 
   useEffect(() => {
-    // 加载配置
     const saved = localStorage.getItem('modelConfig')
     if (saved) {
       try {
@@ -278,7 +266,6 @@ export function useModelConfig() {
       }
     }
 
-    // 监听配置变化
     const handleConfigChange = (e: CustomEvent<ModelConfig>) => {
       setConfig(e.detail)
     }
@@ -298,4 +285,3 @@ export function useModelConfig() {
 
   return config
 }
-
