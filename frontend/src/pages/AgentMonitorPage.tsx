@@ -1,16 +1,14 @@
-import { useState, useEffect } from 'react'
+import { useState } from 'react'
+import { Link } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
-import { Button } from '@/components/ui/button'
-import { Badge } from '@/components/ui/badge'
 import { agentApi } from '@/lib/api-client'
+import { cn, formatRelativeTime as formatRelativeTimeUtil } from '@/lib/utils'
 import {
   Bot,
   Activity,
   CheckCircle2,
   XCircle,
-  Clock,
   RefreshCw,
   Trash2,
   Play,
@@ -19,17 +17,17 @@ import {
   MessageSquare,
   TrendingUp,
   AlertCircle,
-  ChevronRight,
   Workflow,
   ArrowRight,
   Timer,
+  Swords,
 } from 'lucide-react'
-import type { AgentLogEntry, AgentMetrics, AgentInfo, WorkflowInfo } from '@/types/api'
 import { useGlobalI18n, useLanguageStore } from '@/store/useLanguageStore'
-import { formatRelativeTime as formatRelativeTimeUtil } from '@/lib/utils'
 
-// 智能体角色和描述映射
-const AGENT_ROLES: Record<string, { roleZh: string; roleEn: string; descZh: string; descEn: string }> = {
+const AGENT_ROLES: Record<
+  string,
+  { roleZh: string; roleEn: string; descZh: string; descEn: string }
+> = {
   NewsAnalyst: {
     roleZh: '金融新闻分析师',
     roleEn: 'Financial News Analyst',
@@ -39,130 +37,105 @@ const AGENT_ROLES: Record<string, { roleZh: string; roleEn: string; descZh: stri
   BullResearcher: {
     roleZh: '看多研究员',
     roleEn: 'Bull Researcher',
-    descZh: '从积极角度分析股票,发现投资机会',
-    descEn: 'Analyzes stocks from a positive perspective, discovering investment opportunities',
+    descZh: '从积极角度分析股票，发掘投资催化与上行逻辑',
+    descEn: 'Analyzes stocks from a bullish perspective to uncover catalysts',
   },
   BearResearcher: {
     roleZh: '看空研究员',
     roleEn: 'Bear Researcher',
-    descZh: '从风险角度分析股票,识别潜在问题',
-    descEn: 'Analyzes stocks from a risk perspective, identifying potential problems',
+    descZh: '从风险角度审视标的，识别估值与基本面隐患',
+    descEn: 'Analyzes stocks from a risk perspective to identify downside risks',
   },
   InvestmentManager: {
     roleZh: '投资经理',
     roleEn: 'Investment Manager',
-    descZh: '综合多方观点,做出投资决策',
-    descEn: 'Integrates multiple viewpoints to make investment decisions',
+    descZh: '主持多空辩论，综合各方论据做出最终裁决',
+    descEn: 'Moderates multi-agent debate and delivers the final investment decision',
   },
   SearchAnalyst: {
-    roleZh: '搜索分析师',
-    roleEn: 'Search Analyst',
-    descZh: '动态获取数据,支持 AkShare、BochaAI、网页搜索等',
-    descEn: 'Dynamically obtains data, supports AkShare, BochaAI, web search, etc.',
+    roleZh: '数据与搜索专员',
+    roleEn: 'Search & Data Analyst',
+    descZh: '动态调取 AkShare、BochaAI 与实时网页情报',
+    descEn: 'Dynamically fetches AkShare, BochaAI and live web intelligence',
   },
 }
 
-// 工作流描述映射
 const WORKFLOW_DESCRIPTIONS: Record<string, { descZh: string; descEn: string }> = {
   NewsAnalysisWorkflow: {
-    descZh: '新闻分析工作流：爬取 -> 清洗 -> 情感分析',
-    descEn: 'News Analysis Workflow: Crawl -> Clean -> Sentiment Analysis',
+    descZh: '新闻分析工作流：爬取 → 清洗 → 情感研判',
+    descEn: 'News Analysis Workflow: Crawl → Clean → Sentiment Analysis',
   },
   InvestmentDebateWorkflow: {
-    descZh: '投资辩论工作流：Bull vs Bear 多智能体辩论',
+    descZh: '投资辩论工作流：Bull vs Bear 多智能体对决',
     descEn: 'Investment Debate Workflow: Bull vs Bear Multi-Agent Debate',
   },
 }
 
-// 状态徽章颜色
-const statusColors: Record<string, { bg: string; text: string; border: string }> = {
-  started: { bg: 'bg-blue-100', text: 'text-blue-700', border: 'border-blue-200' },
-  completed: { bg: 'bg-emerald-100', text: 'text-emerald-700', border: 'border-emerald-200' },
-  failed: { bg: 'bg-rose-100', text: 'text-rose-700', border: 'border-rose-200' },
-  active: { bg: 'bg-emerald-100', text: 'text-emerald-700', border: 'border-emerald-200' },
-  inactive: { bg: 'bg-gray-100', text: 'text-gray-700', border: 'border-gray-200' },
-}
-
-// 智能体图标映射
 const agentIcons: Record<string, React.ReactNode> = {
-  NewsAnalyst: <MessageSquare className="w-4 h-4" />,
-  BullResearcher: <TrendingUp className="w-4 h-4" />,
-  BearResearcher: <AlertCircle className="w-4 h-4" />,
-  InvestmentManager: <Zap className="w-4 h-4" />,
-  DebateWorkflow: <Workflow className="w-4 h-4" />,
-}
-
-// 格式化时间戳
-// 格式化时间戳（已废弃，使用 formatRelativeTimeUtil）
-function formatTimestamp(timestamp: string, locale: string = 'zh-CN'): string {
-  const date = new Date(timestamp)
-  return date.toLocaleString(locale, {
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-  })
+  NewsAnalyst: <MessageSquare className="h-4 w-4" />,
+  BullResearcher: <TrendingUp className="h-4 w-4" />,
+  BearResearcher: <AlertCircle className="h-4 w-4" />,
+  InvestmentManager: <Zap className="h-4 w-4" />,
+  DebateWorkflow: <Workflow className="h-4 w-4" />,
 }
 
 export default function AgentMonitorPage() {
   const t = useGlobalI18n()
   const { lang } = useLanguageStore()
+  const zh = lang === 'zh'
   const queryClient = useQueryClient()
   const [selectedAgent, setSelectedAgent] = useState<string | null>(null)
   const [autoRefresh, setAutoRefresh] = useState(true)
-  
-  // 获取智能体角色和描述（国际化）
+
   const getAgentInfo = (agentName: string, defaultRole: string, defaultDesc: string) => {
-    const agentInfo = AGENT_ROLES[agentName]
-    if (agentInfo) {
+    const info = AGENT_ROLES[agentName]
+    if (info) {
       return {
-        role: lang === 'zh' ? agentInfo.roleZh : agentInfo.roleEn,
-        description: lang === 'zh' ? agentInfo.descZh : agentInfo.descEn,
+        role: zh ? info.roleZh : info.roleEn,
+        description: zh ? info.descZh : info.descEn,
       }
     }
-    return {
-      role: defaultRole,
-      description: defaultDesc,
-    }
+    return { role: defaultRole, description: defaultDesc }
   }
-  
-  // 获取工作流描述（国际化）
+
   const getWorkflowDescription = (workflowName: string, defaultDesc: string) => {
-    const workflowInfo = WORKFLOW_DESCRIPTIONS[workflowName]
-    if (workflowInfo) {
-      return lang === 'zh' ? workflowInfo.descZh : workflowInfo.descEn
-    }
+    const info = WORKFLOW_DESCRIPTIONS[workflowName]
+    if (info) return zh ? info.descZh : info.descEn
     return defaultDesc
   }
 
-  // 获取性能指标
-  const { data: metrics, isLoading: metricsLoading, refetch: refetchMetrics } = useQuery({
+  const {
+    data: metrics,
+    isLoading: metricsLoading,
+    refetch: refetchMetrics,
+  } = useQuery({
     queryKey: ['agent', 'metrics'],
     queryFn: agentApi.getMetrics,
-    refetchInterval: autoRefresh ? 10000 : false, // 10秒自动刷新
+    refetchInterval: autoRefresh ? 10000 : false,
     staleTime: 5000,
   })
 
-  // 获取执行日志
-  const { data: logs, isLoading: logsLoading, refetch: refetchLogs } = useQuery({
+  const {
+    data: logs,
+    isLoading: logsLoading,
+    refetch: refetchLogs,
+  } = useQuery({
     queryKey: ['agent', 'logs', selectedAgent],
-    queryFn: () => agentApi.getLogs({
-      limit: 50,
-      agent_name: selectedAgent || undefined,
-    }),
-    refetchInterval: autoRefresh ? 5000 : false, // 5秒自动刷新
+    queryFn: () =>
+      agentApi.getLogs({
+        limit: 50,
+        agent_name: selectedAgent || undefined,
+      }),
+    refetchInterval: autoRefresh ? 5000 : false,
     staleTime: 3000,
   })
 
-  // 获取可用智能体
-  const { data: available, isLoading: availableLoading } = useQuery({
+  const { data: available } = useQuery({
     queryKey: ['agent', 'available'],
     queryFn: agentApi.getAvailable,
-    staleTime: 60000, // 1分钟
+    staleTime: 60000,
   })
 
-  // 清空日志 Mutation
   const clearLogsMutation = useMutation({
     mutationFn: agentApi.clearLogs,
     onSuccess: (data) => {
@@ -178,7 +151,7 @@ export default function AgentMonitorPage() {
   const handleRefresh = () => {
     refetchMetrics()
     refetchLogs()
-    toast.success('数据已刷新')
+    toast.success(zh ? '监控数据已刷新' : 'Telemetry refreshed')
   }
 
   const handleClearLogs = () => {
@@ -187,369 +160,394 @@ export default function AgentMonitorPage() {
     }
   }
 
-  // 计算成功率
   const successRate = metrics
     ? ((metrics.successful_executions / metrics.total_executions) * 100 || 0).toFixed(1)
-    : '0'
+    : '0.0'
+
+  const totalExec = metrics?.total_executions ?? 0
 
   return (
-    <div className="p-6 space-y-6 bg-gradient-to-br from-slate-50 to-indigo-50 min-h-screen">
-      {/* 顶部标题区 */}
-      <div className="flex items-center justify-between">
+    <div className="mx-auto max-w-[1360px] space-y-6 px-6 py-6 sm:px-8">
+      {/* Header */}
+      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[var(--fh-border)] pb-4">
         <div>
-          <h1 className="text-3xl font-bold tracking-tight text-gray-900 flex items-center gap-3">
-            <Activity className="w-8 h-8 text-indigo-500" />
+          <h1 className="font-editorial text-xl font-semibold tracking-tight text-[var(--fh-text)]">
             {t.agents.title}
           </h1>
-          <p className="text-muted-foreground mt-1">
-            {t.agents.subtitle}
-          </p>
+          <p className="mt-1 text-xs text-[var(--fh-text-secondary)]">{t.agents.subtitle}</p>
         </div>
-        <div className="flex items-center gap-3">
-          <Button
-            variant="outline"
-            size="sm"
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
             onClick={() => setAutoRefresh(!autoRefresh)}
-            className={autoRefresh ? 'bg-emerald-50 border-emerald-200' : ''}
+            className={cn(
+              'inline-flex h-8 items-center gap-2 rounded-lg border px-3 text-xs font-medium transition-colors',
+              autoRefresh
+                ? 'border-[var(--fh-accent-border)] bg-[var(--fh-accent-soft)] text-[var(--fh-accent)]'
+                : 'border-[var(--fh-border)] bg-[var(--fh-surface)] text-[var(--fh-text-secondary)]'
+            )}
           >
-            <RefreshCw className={`w-4 h-4 mr-2 ${autoRefresh ? 'animate-spin' : ''}`} />
-            {autoRefresh ? t.agents.autoRefreshing : t.agents.autoRefreshing}
-          </Button>
-          <Button
-            variant="outline"
-            size="sm"
+            <span
+              className={cn(
+                'h-2 w-2 rounded-full',
+                autoRefresh ? 'animate-pulse bg-[var(--fh-accent)]' : 'bg-[var(--fh-border-strong)]'
+              )}
+            />
+            <span>{autoRefresh ? t.agents.autoRefreshing : zh ? '自动刷新已暂停' : 'Paused'}</span>
+          </button>
+
+          <button
+            type="button"
             onClick={handleRefresh}
+            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--fh-border)] bg-[var(--fh-surface)] px-3 text-xs font-medium text-[var(--fh-text)] transition-colors hover:border-[var(--fh-border-strong)] hover:bg-[var(--fh-surface-hover)]"
           >
-            <RefreshCw className="w-4 h-4 mr-2" />
-            {t.agents.refresh}
-          </Button>
-          <Button
-            variant="outline"
-            size="sm"
+            <RefreshCw className="h-3.5 w-3.5 text-[var(--fh-accent)]" />
+            <span>{t.agents.refresh}</span>
+          </button>
+
+          <button
+            type="button"
             onClick={handleClearLogs}
-            className="text-rose-600 hover:bg-rose-50"
             disabled={clearLogsMutation.isPending}
+            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--fh-border)] bg-[var(--fh-surface)] px-3 text-xs font-medium text-[var(--fh-text-secondary)] transition-colors hover:border-[var(--fh-danger)]/40 hover:text-[var(--fh-danger)] disabled:opacity-50"
           >
-            <Trash2 className="w-4 h-4 mr-2" />
-            {t.agents.clearLogs}
-          </Button>
+            <Trash2 className="h-3.5 w-3.5" />
+            <span>{t.agents.clearLogs}</span>
+          </button>
         </div>
       </div>
 
-      {/* 性能指标卡片 */}
-      <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-        <Card className="bg-white/80 backdrop-blur-sm border-indigo-100">
-          <CardContent className="pt-6">
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="text-sm text-muted-foreground">{t.agents.totalExec}</p>
-                <p className="text-3xl font-bold text-indigo-600">
-                  {metrics?.total_executions || 0}
-                </p>
-              </div>
-              <Play className="w-10 h-10 text-indigo-500/30" />
+      {/* Telemetry Ribbon or Standby Banner */}
+      {metricsLoading ? (
+        <div className="fh-panel flex h-24 items-center justify-center gap-2 text-xs text-[var(--fh-text-secondary)]">
+          <RefreshCw className="h-4 w-4 animate-spin text-[var(--fh-accent)]" />
+          <span>{zh ? '正在读取智能体遥测数据...' : 'Loading telemetry...'}</span>
+        </div>
+      ) : totalExec === 0 ? (
+        <div className="fh-panel flex flex-wrap items-center justify-between gap-4 px-6 py-5">
+          <div>
+            <div className="text-sm font-semibold text-[var(--fh-text)]">
+              {zh ? '智能体编排引擎已就绪，等待首次研判任务' : 'Agent engine on standby'}
             </div>
-          </CardContent>
-        </Card>
-
-        <Card className="bg-white/80 backdrop-blur-sm border-emerald-100">
-          <CardContent className="pt-6">
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="text-sm text-muted-foreground">{t.agents.successExec}</p>
-                <p className="text-3xl font-bold text-emerald-600">
-                  {metrics?.successful_executions || 0}
-                </p>
-              </div>
-              <CheckCircle2 className="w-10 h-10 text-emerald-500/30" />
-            </div>
-            <p className="text-xs text-muted-foreground mt-2">
-              {t.agents.successRate} {successRate}%
+            <p className="mt-1 text-xs text-[var(--fh-text-secondary)]">
+              {zh
+                ? '前往任意个股详情页点击「开始辩论」，或对新闻触发 AI 研判后，实时思考链与执行耗时将在此汇总。'
+                : 'Open any equity and start a Bull vs Bear debate to stream live metrics and execution traces here.'}
             </p>
-          </CardContent>
-        </Card>
-
-        <Card className="bg-white/80 backdrop-blur-sm border-rose-100">
-          <CardContent className="pt-6">
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="text-sm text-muted-foreground">{t.agents.failedExec}</p>
-                <p className="text-3xl font-bold text-rose-600">
-                  {metrics?.failed_executions || 0}
-                </p>
-              </div>
-              <XCircle className="w-10 h-10 text-rose-500/30" />
+          </div>
+          <Link
+            to="/stock/SH600519"
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[var(--fh-ink-panel)] px-4 text-xs font-medium text-[var(--fh-ink-panel-text)] transition-opacity hover:opacity-90"
+          >
+            <Swords className="h-3.5 w-3.5 text-[var(--fh-accent)]" />
+            <span>{zh ? '前往贵州茅台发起辩论' : 'Start Debate on SH600519'}</span>
+          </Link>
+        </div>
+      ) : (
+        <div className="fh-panel grid grid-cols-2 divide-y divide-[var(--fh-border)] sm:grid-cols-4 sm:divide-x sm:divide-y-0">
+          <div className="px-5 py-4">
+            <div className="text-[11.5px] text-[var(--fh-text-secondary)]">{t.agents.totalExec}</div>
+            <div className="font-mono-num mt-1 text-2xl font-semibold text-[var(--fh-text)]">
+              {metrics?.total_executions || 0}
             </div>
-          </CardContent>
-        </Card>
-
-        <Card className="bg-white/80 backdrop-blur-sm border-amber-100">
-          <CardContent className="pt-6">
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="text-sm text-muted-foreground">{t.agents.avgTime}</p>
-                <p className="text-3xl font-bold text-amber-600">
-                  {metrics?.avg_execution_time?.toFixed(1) || 0}s
-                </p>
-              </div>
-              <Clock className="w-10 h-10 text-amber-500/30" />
+          </div>
+          <div className="px-5 py-4">
+            <div className="text-[11.5px] text-[var(--fh-text-secondary)]">{t.agents.successExec}</div>
+            <div className="mt-1 flex items-baseline gap-2">
+              <span
+                className="font-mono-num text-2xl font-semibold"
+                style={{ color: 'var(--fh-success)' }}
+              >
+                {metrics?.successful_executions || 0}
+              </span>
+              <span className="font-mono-num text-xs text-[var(--fh-text-secondary)]">
+                {successRate}%
+              </span>
             </div>
-          </CardContent>
-        </Card>
-      </div>
+          </div>
+          <div className="px-5 py-4">
+            <div className="text-[11.5px] text-[var(--fh-text-secondary)]">{t.agents.failedExec}</div>
+            <div
+              className="font-mono-num mt-1 text-2xl font-semibold"
+              style={{
+                color: (metrics?.failed_executions ?? 0) > 0 ? 'var(--fh-danger)' : 'var(--fh-text)',
+              }}
+            >
+              {metrics?.failed_executions || 0}
+            </div>
+          </div>
+          <div className="px-5 py-4">
+            <div className="text-[11.5px] text-[var(--fh-text-secondary)]">{t.agents.avgTime}</div>
+            <div className="font-mono-num mt-1 text-2xl font-semibold text-[var(--fh-accent)]">
+              {metrics?.avg_execution_time?.toFixed(1) || '0.0'}s
+            </div>
+          </div>
+        </div>
+      )}
 
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* 智能体列表 */}
-        <Card className="bg-white/90">
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2">
-              <Bot className="w-5 h-5 text-indigo-500" />
-              {t.agents.availableAgents}
-            </CardTitle>
-            <CardDescription>
-              {t.agents.availableAgentsDesc}
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-4">
-            {/* 智能体 */}
-            <div>
-              <h4 className="text-sm font-medium text-gray-500 mb-2">{t.agents.agents}</h4>
-              <div className="space-y-2">
-                {available?.agents.map((agent) => (
-                  <div
-                    key={agent.name}
-                    className={`p-3 rounded-lg border cursor-pointer transition-all ${
-                      selectedAgent === agent.name
-                        ? 'border-indigo-300 bg-indigo-50'
-                        : 'border-gray-100 hover:border-indigo-200 hover:bg-indigo-50/50'
-                    }`}
-                    onClick={() => setSelectedAgent(selectedAgent === agent.name ? null : agent.name)}
-                  >
-                    <div className="flex items-center justify-between">
-                      <div className="flex items-center gap-2">
-                        <div className={`w-8 h-8 rounded-full flex items-center justify-center ${
-                          agent.status === 'active' ? 'bg-emerald-100 text-emerald-600' : 'bg-gray-100 text-gray-600'
-                        }`}>
-                          {agentIcons[agent.name] || <Bot className="w-4 h-4" />}
+      {/* Main Split: Agent Roster + Execution Logs */}
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+        {/* Left 4 Cols: Registered Agents & Workflows */}
+        <div className="space-y-5 lg:col-span-4">
+          <div className="fh-panel overflow-hidden">
+            <div className="border-b border-[var(--fh-border)] px-5 py-3.5">
+              <h2 className="text-sm font-semibold text-[var(--fh-text)]">
+                {t.agents.availableAgents}
+              </h2>
+              <p className="mt-0.5 text-xs text-[var(--fh-text-secondary)]">
+                {t.agents.availableAgentsDesc}
+              </p>
+            </div>
+
+            <div className="space-y-5 p-4">
+              {/* Agents */}
+              <div>
+                <div className="font-mono-num mb-2 px-1 text-[10.5px] font-semibold uppercase tracking-[0.14em] text-[var(--fh-text-secondary)]">
+                  {t.agents.agents}
+                </div>
+                <div className="space-y-2">
+                  {available?.agents.map((agent) => {
+                    const isSelected = selectedAgent === agent.name
+                    const info = getAgentInfo(agent.name, agent.role, agent.description)
+                    const stats = metrics?.agent_stats?.[agent.name]
+                    return (
+                      <div
+                        key={agent.name}
+                        onClick={() => setSelectedAgent(isSelected ? null : agent.name)}
+                        className={cn(
+                          'cursor-pointer rounded-lg border p-3.5 transition-all',
+                          isSelected
+                            ? 'border-[var(--fh-accent)] bg-[var(--fh-accent-soft)]'
+                            : 'border-[var(--fh-border)] bg-[var(--fh-surface)] hover:border-[var(--fh-border-strong)] hover:bg-[var(--fh-surface-hover)]'
+                        )}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2.5">
+                            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[var(--fh-border)] bg-[var(--fh-surface-muted)] text-[var(--fh-accent)]">
+                              {agentIcons[agent.name] || <Bot className="h-4 w-4" />}
+                            </div>
+                            <div>
+                              <div className="font-mono-num text-xs font-semibold text-[var(--fh-text)]">
+                                {agent.name}
+                              </div>
+                              <div className="text-[11px] text-[var(--fh-text-secondary)]">
+                                {info.role}
+                              </div>
+                            </div>
+                          </div>
+                          <span
+                            className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] font-medium"
+                            style={{
+                              backgroundColor:
+                                agent.status === 'active'
+                                  ? 'color-mix(in srgb, var(--fh-success) 12%, transparent)'
+                                  : 'var(--fh-surface-muted)',
+                              color:
+                                agent.status === 'active'
+                                  ? 'var(--fh-success)'
+                                  : 'var(--fh-text-secondary)',
+                            }}
+                          >
+                            <span
+                              className="h-1.5 w-1.5 rounded-full"
+                              style={{
+                                backgroundColor:
+                                  agent.status === 'active'
+                                    ? 'var(--fh-success)'
+                                    : 'var(--fh-text-secondary)',
+                              }}
+                            />
+                            {agent.status === 'active' ? t.agents.active : t.agents.inactive}
+                          </span>
                         </div>
-                        <div>
-                          <p className="font-medium text-gray-900 text-sm">{agent.name}</p>
-                          <p className="text-xs text-gray-500">{getAgentInfo(agent.name, agent.role, agent.description).role}</p>
-                        </div>
-                      </div>
-                      <Badge className={`${statusColors[agent.status].bg} ${statusColors[agent.status].text}`}>
-                        {agent.status === 'active' ? t.agents.active : t.agents.inactive}
-                      </Badge>
-                    </div>
-                    <p className="text-xs text-gray-500 mt-2">{getAgentInfo(agent.name, agent.role, agent.description).description}</p>
-                    {metrics?.agent_stats?.[agent.name] && (
-                      <div className="flex items-center gap-3 mt-2 text-xs text-gray-400">
-                        <span>{t.agents.execTimes} {metrics.agent_stats[agent.name].total} {t.agents.times}</span>
-                        <span>•</span>
-                        <span>{t.agents.success} {metrics.agent_stats[agent.name].successful}</span>
-                        {metrics.agent_stats[agent.name].avg_time > 0 && (
-                          <>
-                            <span>•</span>
-                            <span>{t.agents.avg} {metrics.agent_stats[agent.name].avg_time.toFixed(1)}s</span>
-                          </>
+                        <p className="mt-2 text-xs leading-relaxed text-[var(--fh-text-secondary)]">
+                          {info.description}
+                        </p>
+                        {stats && (
+                          <div className="font-mono-num mt-2 flex items-center gap-2.5 border-t border-[var(--fh-border)] pt-2 text-[11px] text-[var(--fh-text-secondary)]">
+                            <span>
+                              {t.agents.execTimes} {stats.total}
+                            </span>
+                            <span>·</span>
+                            <span>
+                              {t.agents.success} {stats.successful}
+                            </span>
+                            {stats.avg_time > 0 && (
+                              <>
+                                <span>·</span>
+                                <span>{stats.avg_time.toFixed(1)}s</span>
+                              </>
+                            )}
+                          </div>
                         )}
                       </div>
-                    )}
-                  </div>
-                ))}
+                    )
+                  })}
+                </div>
               </div>
-            </div>
 
-            {/* 工作流 */}
-            <div>
-              <h4 className="text-sm font-medium text-gray-500 mb-2">{t.agents.workflows}</h4>
-              <div className="space-y-2">
-                {available?.workflows.map((workflow) => (
-                  <div
-                    key={workflow.name}
-                    className="p-3 rounded-lg border border-gray-100 hover:border-purple-200 hover:bg-purple-50/50 transition-all"
-                  >
-                    <div className="flex items-center gap-2 mb-2">
-                      <GitBranch className="w-4 h-4 text-purple-500" />
-                      <span className="font-medium text-gray-900 text-sm">{workflow.name}</span>
-                    </div>
-                    <p className="text-xs text-gray-500">{getWorkflowDescription(workflow.name, workflow.description)}</p>
-                    <div className="flex items-center gap-1 mt-2 flex-wrap">
-                      {workflow.agents.map((agent, idx) => (
-                        <span key={agent} className="flex items-center">
-                          <Badge variant="outline" className="text-xs">
-                            {agent}
-                          </Badge>
-                          {idx < workflow.agents.length - 1 && (
-                            <ArrowRight className="w-3 h-3 text-gray-400 mx-1" />
-                          )}
+              {/* Workflows */}
+              <div>
+                <div className="font-mono-num mb-2 px-1 text-[10.5px] font-semibold uppercase tracking-[0.14em] text-[var(--fh-text-secondary)]">
+                  {t.agents.workflows}
+                </div>
+                <div className="space-y-2">
+                  {available?.workflows.map((workflow) => (
+                    <div
+                      key={workflow.name}
+                      className="rounded-lg border border-[var(--fh-border)] bg-[var(--fh-surface)] p-3.5"
+                    >
+                      <div className="flex items-center gap-2">
+                        <GitBranch className="h-3.5 w-3.5 text-[var(--fh-accent)]" />
+                        <span className="font-mono-num text-xs font-semibold text-[var(--fh-text)]">
+                          {workflow.name}
                         </span>
-                      ))}
+                      </div>
+                      <p className="mt-1.5 text-xs text-[var(--fh-text-secondary)]">
+                        {getWorkflowDescription(workflow.name, workflow.description)}
+                      </p>
+                      <div className="mt-2.5 flex flex-wrap items-center gap-1">
+                        {workflow.agents.map((agent, idx) => (
+                          <span key={agent} className="inline-flex items-center">
+                            <span className="font-mono-num rounded border border-[var(--fh-border)] bg-[var(--fh-surface-muted)] px-1.5 py-0.5 text-[10.5px] text-[var(--fh-text)]">
+                              {agent}
+                            </span>
+                            {idx < workflow.agents.length - 1 && (
+                              <ArrowRight className="mx-1 h-3 w-3 text-[var(--fh-text-secondary)]" />
+                            )}
+                          </span>
+                        ))}
+                      </div>
                     </div>
-                  </div>
-                ))}
+                  ))}
+                </div>
               </div>
             </div>
-          </CardContent>
-        </Card>
+          </div>
+        </div>
 
-        {/* 执行日志 */}
-        <Card className="lg:col-span-2 bg-white/90">
-          <CardHeader>
-            <CardTitle className="flex items-center justify-between">
-              <span className="flex items-center gap-2">
-                <Activity className="w-5 h-5 text-blue-500" />
-                {t.agents.execLogs}
+        {/* Right 8 Cols: Execution Logs */}
+        <div className="lg:col-span-8">
+          <div className="fh-panel overflow-hidden">
+            <div className="flex items-center justify-between border-b border-[var(--fh-border)] px-5 py-3.5">
+              <div className="flex items-center gap-2.5">
+                <Activity className="h-4 w-4 text-[var(--fh-accent)]" />
+                <h2 className="text-sm font-semibold text-[var(--fh-text)]">{t.agents.execLogs}</h2>
                 {selectedAgent && (
-                  <Badge variant="outline" className="ml-2">
+                  <span className="font-mono-num inline-flex items-center gap-1 rounded-md border border-[var(--fh-accent-border)] bg-[var(--fh-accent-soft)] px-2 py-0.5 text-[11px] font-medium text-[var(--fh-accent)]">
                     {selectedAgent}
                     <button
-                      onClick={(e) => {
-                        e.stopPropagation()
-                        setSelectedAgent(null)
-                      }}
-                      className="ml-1 hover:text-rose-500"
+                      type="button"
+                      onClick={() => setSelectedAgent(null)}
+                      className="ml-0.5 hover:opacity-70"
                     >
                       ×
                     </button>
-                  </Badge>
+                  </span>
                 )}
-              </span>
-              <span className="text-sm font-normal text-gray-500">
+              </div>
+              <span className="font-mono-num text-xs text-[var(--fh-text-secondary)]">
                 {logs?.length || 0} {t.agents.records}
               </span>
-            </CardTitle>
-            <CardDescription>
-              {t.agents.execLogsDesc}
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            {logsLoading ? (
-              <div className="flex items-center justify-center py-12">
-                <RefreshCw className="w-8 h-8 animate-spin text-blue-500" />
-              </div>
-            ) : logs && logs.length > 0 ? (
-              <div className="space-y-3 max-h-[600px] overflow-y-auto pr-2">
-                {logs.map((log, index) => (
-                  <div
-                    key={log.id}
-                    className={`p-3 rounded-lg border transition-all ${
-                      log.status === 'completed'
-                        ? 'border-emerald-100 bg-emerald-50/30'
-                        : log.status === 'failed'
-                        ? 'border-rose-100 bg-rose-50/30'
-                        : 'border-blue-100 bg-blue-50/30'
-                    }`}
-                  >
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="flex items-start gap-3">
-                        <div className={`w-8 h-8 rounded-full flex items-center justify-center flex-shrink-0 ${
-                          log.status === 'completed'
-                            ? 'bg-emerald-100 text-emerald-600'
-                            : log.status === 'failed'
-                            ? 'bg-rose-100 text-rose-600'
-                            : 'bg-blue-100 text-blue-600'
-                        }`}>
-                          {log.status === 'completed' ? (
-                            <CheckCircle2 className="w-4 h-4" />
-                          ) : log.status === 'failed' ? (
-                            <XCircle className="w-4 h-4" />
-                          ) : (
-                            <Play className="w-4 h-4" />
-                          )}
-                        </div>
-                        <div>
-                          <div className="flex items-center gap-2 flex-wrap">
-                            <span className="font-medium text-gray-900">
-                              {log.agent_name}
-                            </span>
-                            {log.agent_role && (
-                              <span className="text-xs text-gray-500">
-                                ({getAgentInfo(log.agent_name || '', log.agent_role, '').role})
-                              </span>
+            </div>
+
+            <div className="p-5">
+              {logsLoading ? (
+                <div className="flex h-64 items-center justify-center">
+                  <RefreshCw className="h-5 w-5 animate-spin text-[var(--fh-accent)]" />
+                </div>
+              ) : logs && logs.length > 0 ? (
+                <div className="max-h-[620px] space-y-3 overflow-y-auto pr-1">
+                  {logs.map((log) => (
+                    <div
+                      key={log.id}
+                      className="rounded-lg border border-[var(--fh-border)] bg-[var(--fh-surface-hover)]/60 p-4"
+                    >
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="flex items-start gap-3">
+                          <div
+                            className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-md"
+                            style={{
+                              backgroundColor:
+                                log.status === 'completed'
+                                  ? 'color-mix(in srgb, var(--fh-success) 14%, transparent)'
+                                  : log.status === 'failed'
+                                    ? 'color-mix(in srgb, var(--fh-danger) 14%, transparent)'
+                                    : 'var(--fh-accent-soft)',
+                              color:
+                                log.status === 'completed'
+                                  ? 'var(--fh-success)'
+                                  : log.status === 'failed'
+                                    ? 'var(--fh-danger)'
+                                    : 'var(--fh-accent)',
+                            }}
+                          >
+                            {log.status === 'completed' ? (
+                              <CheckCircle2 className="h-3.5 w-3.5" />
+                            ) : log.status === 'failed' ? (
+                              <XCircle className="h-3.5 w-3.5" />
+                            ) : (
+                              <Play className="h-3.5 w-3.5" />
                             )}
-                            <Badge className={`${statusColors[log.status].bg} ${statusColors[log.status].text} text-xs`}>
-                              {log.status === 'completed' ? t.tasks.completed : log.status === 'failed' ? t.tasks.failed : t.tasks.running}
-                            </Badge>
                           </div>
-                          <p className="text-sm text-gray-600 mt-1">
-                            {log.action.replace(/_/g, ' ')}
-                          </p>
-                          {log.details && Object.keys(log.details).length > 0 && (
-                            <div className="mt-2 text-xs text-gray-500 bg-gray-50 p-2 rounded">
-                              {Object.entries(log.details).map(([key, value]) => (
-                                <div key={key} className="flex gap-2">
-                                  <span className="font-medium">{key}:</span>
-                                  <span>{String(value)}</span>
-                                </div>
-                              ))}
+                          <div>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="font-mono-num text-xs font-semibold text-[var(--fh-text)]">
+                                {log.agent_name}
+                              </span>
+                              {log.agent_role && (
+                                <span className="text-xs text-[var(--fh-text-secondary)]">
+                                  {getAgentInfo(log.agent_name || '', log.agent_role, '').role}
+                                </span>
+                              )}
+                            </div>
+                            <p className="mt-1 text-xs text-[var(--fh-text-secondary)]">
+                              {log.action.replace(/_/g, ' ')}
+                            </p>
+                            {log.details && Object.keys(log.details).length > 0 && (
+                              <div className="font-mono-num mt-2.5 space-y-1 rounded-md border border-[var(--fh-border)] bg-[var(--fh-surface)] p-2.5 text-[11px] text-[var(--fh-text-secondary)]">
+                                {Object.entries(log.details).map(([key, value]) => (
+                                  <div key={key} className="flex gap-2">
+                                    <span className="font-medium text-[var(--fh-text)]">{key}:</span>
+                                    <span className="break-all">{String(value)}</span>
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="font-mono-num shrink-0 text-right text-[11px] text-[var(--fh-text-secondary)]">
+                          <div>{formatRelativeTimeUtil(log.timestamp, t.time)}</div>
+                          {log.duration_seconds != null && (
+                            <div className="mt-1 inline-flex items-center gap-1 text-[var(--fh-accent)]">
+                              <Timer className="h-3 w-3" />
+                              {log.duration_seconds.toFixed(2)}s
                             </div>
                           )}
                         </div>
                       </div>
-                      <div className="text-right flex-shrink-0">
-                        <p className="text-xs text-gray-400">
-                          {formatRelativeTimeUtil(log.timestamp, t.time)}
-                        </p>
-                        {log.execution_time && (
-                          <p className="text-xs text-gray-500 flex items-center gap-1 mt-1">
-                            <Timer className="w-3 h-3" />
-                            {log.execution_time.toFixed(1)}s
-                          </p>
-                        )}
-                      </div>
                     </div>
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <div className="text-center py-12 text-gray-500">
-                <Activity className="w-16 h-16 mx-auto opacity-30 mb-4" />
-                <p className="text-lg">{t.agents.noLogs}</p>
-                <p className="text-sm mt-2">
-                  {t.agents.noLogsHint}
-                </p>
-              </div>
-            )}
-          </CardContent>
-        </Card>
-      </div>
-
-      {/* 最近活动时间线 */}
-      {metrics?.recent_activity && metrics.recent_activity.length > 0 && (
-        <Card className="bg-white/90">
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2">
-              <Clock className="w-5 h-5 text-purple-500" />
-              {t.agents.recentActivity || 'Recent Activity'}
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
-            <div className="flex items-center gap-2 overflow-x-auto pb-2">
-              {metrics.recent_activity.map((activity, index) => (
-                <div
-                  key={index}
-                  className={`flex-shrink-0 px-3 py-2 rounded-lg border ${statusColors[activity.status]?.bg} ${statusColors[activity.status]?.border}`}
-                >
-                  <div className="flex items-center gap-2">
-                    <div className={`w-2 h-2 rounded-full ${
-                      activity.status === 'completed' ? 'bg-emerald-500' :
-                      activity.status === 'failed' ? 'bg-rose-500' : 'bg-blue-500'
-                    }`} />
-                    <span className="text-sm font-medium">{activity.agent_name}</span>
-                  </div>
-                  <p className="text-xs text-gray-500 mt-1">
-                    {activity.action.replace(/_/g, ' ')}
+                  ))}
+                </div>
+              ) : (
+                <div className="flex flex-col items-center justify-center py-20 text-center">
+                  <Activity className="mb-3 h-10 w-10 text-[var(--fh-text-secondary)]/35" />
+                  <p className="text-sm font-medium text-[var(--fh-text)]">
+                    {zh ? '暂无智能体执行日志' : 'No execution logs yet'}
                   </p>
-                  <p className="text-xs text-gray-400">
-                    {formatRelativeTimeUtil(activity.timestamp, t.time)}
+                  <p className="mt-1 max-w-sm text-xs text-[var(--fh-text-secondary)]">
+                    {zh
+                      ? '在个股详情页发起多空辩论或新闻情感分析后，各角色的调用轨迹将实时显示在这里。'
+                      : 'Logs will stream here once agents run debates or news analysis.'}
                   </p>
                 </div>
-              ))}
+              )}
             </div>
-          </CardContent>
-        </Card>
-      )}
+          </div>
+        </div>
+      </div>
     </div>
   )
 }
