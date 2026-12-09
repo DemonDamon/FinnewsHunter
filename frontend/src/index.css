@@ -4,57 +4,226 @@
 
 @layer base {
   :root {
-    --background: 0 0% 100%;
-    --foreground: 222.2 84% 4.9%;
+    --fh-bg: #F8F9FA;
+    --fh-surface: #FFFFFF;
+    --fh-surface-muted: #F1F3F5;
+    --fh-surface-hover: #F5F6F8;
+    --fh-text: #0F172A;
+    --fh-text-secondary: #64748B;
+    --fh-border: #E5E7EB;
+    --fh-border-strong: #CBD5E1;
+
+    /* Single restrained institutional accent: Cobalt Blue */
+    --fh-accent: #1D4ED8;
+    --fh-accent-soft: #EFF6FF;
+    --fh-accent-border: #BFDBFE;
+
+    /* High-contrast monochrome primary button token */
+    --fh-ink-panel: #0F172A;
+    --fh-ink-panel-text: #FFFFFF;
+
+    /* Fixed A-share direction polarity */
+    --fh-up: #EF5350;
+    --fh-up-soft: rgba(239, 83, 80, 0.09);
+    --fh-down: #26A69A;
+    --fh-down-soft: rgba(38, 166, 154, 0.10);
+    --fh-flat: #888888;
+    --fh-success: #16A34A;
+    --fh-danger: #DC2626;
+
+    /* Synced shadcn HSL tokens */
+    --background: 210 17% 98%;
+    --foreground: 222 47% 11%;
     --card: 0 0% 100%;
-    --card-foreground: 222.2 84% 4.9%;
+    --card-foreground: 222 47% 11%;
     --popover: 0 0% 100%;
-    --popover-foreground: 222.2 84% 4.9%;
-    --primary: 221.2 83.2% 53.3%;
-    --primary-foreground: 210 40% 98%;
-    --secondary: 210 40% 96.1%;
-    --secondary-foreground: 222.2 47.4% 11.2%;
-    --muted: 210 40% 96.1%;
-    --muted-foreground: 215.4 16.3% 46.9%;
-    --accent: 210 40% 96.1%;
-    --accent-foreground: 222.2 47.4% 11.2%;
-    --destructive: 0 84.2% 60.2%;
-    --destructive-foreground: 210 40% 98%;
-    --border: 214.3 31.8% 91.4%;
-    --input: 214.3 31.8% 91.4%;
-    --ring: 221.2 83.2% 53.3%;
+    --popover-foreground: 222 47% 11%;
+    --primary: 222 47% 11%;
+    --primary-foreground: 0 0% 100%;
+    --secondary: 210 14% 95%;
+    --secondary-foreground: 222 47% 11%;
+    --muted: 210 14% 95%;
+    --muted-foreground: 215 16% 47%;
+    --accent: 214 100% 97%;
+    --accent-foreground: 224 76% 48%;
+    --destructive: 0 72% 51%;
+    --destructive-foreground: 0 0% 100%;
+    --border: 220 13% 91%;
+    --input: 220 13% 86%;
+    --ring: 224 76% 48%;
     --radius: 0.5rem;
   }
 
-  .dark {
-    --background: 222.2 84% 4.9%;
-    --foreground: 210 40% 98%;
-    --card: 222.2 84% 4.9%;
-    --card-foreground: 210 40% 98%;
-    --popover: 222.2 84% 4.9%;
-    --popover-foreground: 210 40% 98%;
-    --primary: 217.2 91.2% 59.8%;
-    --primary-foreground: 222.2 47.4% 11.2%;
-    --secondary: 217.2 32.6% 17.5%;
-    --secondary-foreground: 210 40% 98%;
-    --muted: 217.2 32.6% 17.5%;
-    --muted-foreground: 215 20.2% 65.1%;
-    --accent: 217.2 32.6% 17.5%;
-    --accent-foreground: 210 40% 98%;
-    --destructive: 0 62.8% 30.6%;
-    --destructive-foreground: 210 40% 98%;
-    --border: 217.2 32.6% 17.5%;
-    --input: 217.2 32.6% 17.5%;
-    --ring: 224.3 76.3% 48%;
-  }
-}
+  html.dark {
+    --fh-bg: #0D0F12;
+    --fh-surface: #14171C;
+    --fh-surface-muted: #1B1F26;
+    --fh-surface-hover: #191D24;
+    --fh-text: #F1F5F9;
+    --fh-text-secondary: #8B94A5;
+    --fh-border: #242933;
+    --fh-border-strong: #323846;
 
-@layer base {
+    --fh-accent: #3B82F6;
+    --fh-accent-soft: rgba(59, 130, 246, 0.14);
+    --fh-accent-border: rgba(59, 130, 246, 0.34);
+
+    --fh-ink-panel: #F1F5F9;
+    --fh-ink-panel-text: #0F172A;
+
+    --fh-up: #EF5350;
+    --fh-up-soft: rgba(239, 83, 80, 0.15);
+    --fh-down: #26A69A;
+    --fh-down-soft: rgba(38, 166, 154, 0.15);
+    --fh-flat: #888888;
+    --fh-success: #22C55E;
+    --fh-danger: #F87171;
+
+    --background: 216 16% 6%;
+    --foreground: 210 40% 96%;
+    --card: 218 17% 9%;
+    --card-foreground: 210 40% 96%;
+    --popover: 218 17% 9%;
+    --popover-foreground: 210 40% 96%;
+    --primary: 210 40% 96%;
+    --primary-foreground: 222 47% 11%;
+    --secondary: 218 17% 13%;
+    --secondary-foreground: 210 40% 96%;
+    --muted: 218 17% 13%;
+    --muted-foreground: 218 13% 60%;
+    --accent: 218 17% 15%;
+    --accent-foreground: 217 91% 60%;
+    --destructive: 0 72% 58%;
+    --destructive-foreground: 0 0% 100%;
+    --border: 220 17% 17%;
+    --input: 220 17% 20%;
+    --ring: 217 91% 60%;
+  }
+
   * {
     @apply border-border;
   }
+
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+
   body {
-    @apply bg-background text-foreground;
+    background-color: var(--fh-bg);
+    color: var(--fh-text);
+    font-family:
+      'Inter',
+      -apple-system,
+      BlinkMacSystemFont,
+      'PingFang SC',
+      'Hiragino Sans GB',
+      'Noto Sans SC',
+      'Microsoft YaHei',
+      sans-serif;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
   }
 }
 
+/* Clean sans heading (no decorative serif pretense) */
+.font-editorial {
+  font-family:
+    'Inter',
+    -apple-system,
+    BlinkMacSystemFont,
+    'PingFang SC',
+    'Noto Sans SC',
+    sans-serif;
+  letter-spacing: -0.02em;
+}
+
+/* Monospace tabular numerals for tickers, prices, timestamps, formulas */
+.font-mono-num {
+  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Flat hairline surface — zero decorative shadow */
+.fh-panel {
+  background-color: var(--fh-surface);
+  border: 1px solid var(--fh-border);
+  border-radius: 0.5rem;
+}
+
+/* Ultra-subtle neutral architectural backdrop */
+.fh-grid-backdrop {
+  background-image:
+    linear-gradient(to right, rgba(15, 23, 42, 0.03) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(15, 23, 42, 0.03) 1px, transparent 1px);
+  background-size: 40px 40px;
+}
+
+html.dark .fh-grid-backdrop {
+  background-image:
+    linear-gradient(to right, rgba(241, 245, 249, 0.03) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(241, 245, 249, 0.03) 1px, transparent 1px);
+}
+
+/* Subtle custom scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(100, 116, 139, 0.24);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(100, 116, 139, 0.42);
+}
+
+/* Dark mode compatibility for legacy Tailwind utility classes in inner views */
+html.dark .bg-white,
+html.dark .bg-white\/90,
+html.dark .bg-white\/80,
+html.dark .bg-gray-50,
+html.dark .bg-slate-50 {
+  background-color: var(--fh-surface) !important;
+}
+
+html.dark .bg-gray-100,
+html.dark .bg-slate-100 {
+  background-color: var(--fh-surface-muted) !important;
+}
+
+html.dark .text-gray-900,
+html.dark .text-slate-900,
+html.dark .text-gray-800,
+html.dark .text-slate-800 {
+  color: var(--fh-text) !important;
+}
+
+html.dark .text-gray-700,
+html.dark .text-gray-600,
+html.dark .text-gray-500,
+html.dark .text-slate-600,
+html.dark .text-slate-500 {
+  color: var(--fh-text-secondary) !important;
+}
+
+html.dark .border-gray-100,
+html.dark .border-gray-200,
+html.dark .border-gray-300,
+html.dark .border-slate-200 {
+  border-color: var(--fh-border) !important;
+}
+
+html.dark .hover\:bg-gray-50:hover,
+html.dark .hover\:bg-gray-100:hover,
+html.dark .hover\:bg-slate-50:hover {
+  background-color: var(--fh-surface-hover) !important;
+}

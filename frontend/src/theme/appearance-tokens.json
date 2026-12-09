@@ -1,0 +1,37 @@
+{
+  "defaultMode": "light",
+  "direction": {
+    "up": "#EF5350",
+    "down": "#26A69A",
+    "flat": "#888888"
+  },
+  "series": ["#1D4ED8", "#0EA5E9", "#6366F1", "#EA580C", "#0D9488"],
+  "light": {
+    "bg": "#F8F9FA",
+    "surface": "#FFFFFF",
+    "text": "#0F172A",
+    "textSecondary": "#64748B",
+    "border": "#E5E7EB",
+    "grid": "rgba(15, 23, 42, 0.05)",
+    "axis": "rgba(15, 23, 42, 0.12)",
+    "axisText": "#64748B",
+    "crosshair": "rgba(15, 23, 42, 0.28)",
+    "tagBg": "rgba(15, 23, 42, 0.92)",
+    "success": "#16A34A",
+    "danger": "#DC2626"
+  },
+  "dark": {
+    "bg": "#0D0F12",
+    "surface": "#14171C",
+    "text": "#F1F5F9",
+    "textSecondary": "#8B94A5",
+    "border": "#242933",
+    "grid": "rgba(241, 245, 249, 0.06)",
+    "axis": "rgba(241, 245, 249, 0.14)",
+    "axisText": "#8B94A5",
+    "crosshair": "rgba(59, 130, 246, 0.4)",
+    "tagBg": "rgba(20, 23, 28, 0.96)",
+    "success": "#22C55E",
+    "danger": "#F87171"
+  }
+}
