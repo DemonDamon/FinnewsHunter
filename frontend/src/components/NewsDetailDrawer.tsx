@@ -159,34 +159,39 @@ export default function NewsDetailDrawer({
     }
   }
 
-  // 获取情感标签
+  // 获取情感标签（A股口径：利好红 #EF5350 / 利空绿 #26A69A）
   const getSentimentBadge = (score: number | null) => {
     if (score === null) {
       return (
-        <Badge variant="outline" className="bg-gray-50 text-gray-700">
-          <span className="mr-1">😐</span>
+        <Badge variant="outline" className="bg-[var(--fh-surface-muted)] text-[var(--fh-text-secondary)]">
           待分析
         </Badge>
       )
     }
     if (score > 0.1) {
       return (
-        <Badge className="bg-emerald-100 text-emerald-700 border-emerald-300">
+        <Badge
+          className="font-mono-num border-transparent"
+          style={{ backgroundColor: 'var(--fh-up-soft)', color: 'var(--fh-up)' }}
+        >
           <CheckCircle2 className="w-3 h-3 mr-1" />
-          利好 {score.toFixed(2)}
+          利好 +{score.toFixed(2)}
         </Badge>
       )
     }
     if (score < -0.1) {
       return (
-        <Badge className="bg-rose-100 text-rose-700 border-rose-300">
+        <Badge
+          className="font-mono-num border-transparent"
+          style={{ backgroundColor: 'var(--fh-down-soft)', color: 'var(--fh-down)' }}
+        >
           <XCircle className="w-3 h-3 mr-1" />
           利空 {score.toFixed(2)}
         </Badge>
       )
     }
     return (
-      <Badge className="bg-slate-100 text-slate-700 border-slate-300">
+      <Badge variant="outline" className="font-mono-num bg-[var(--fh-surface-muted)] text-[var(--fh-text-secondary)]">
         <MinusCircle className="w-3 h-3 mr-1" />
         中性 {score.toFixed(2)}
       </Badge>
@@ -197,7 +202,7 @@ export default function NewsDetailDrawer({
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent side="right" className="overflow-y-auto">
+      <SheetContent side="right" className="overflow-y-auto border-l border-[var(--fh-border)] bg-[var(--fh-surface)] text-[var(--fh-text)]">
         {isLoading ? (
           <div className="flex items-center justify-center h-full">
             <div className="text-center">
@@ -288,21 +293,21 @@ export default function NewsDetailDrawer({
               if (latestScore === null) return null;
               
               return (
-                <Card className="bg-gradient-to-r from-blue-50 to-indigo-50 border-blue-200">
-                  <CardContent className="pt-6">
+                <Card className="border-[var(--fh-accent-border)] bg-[var(--fh-surface-muted)]/60">
+                  <CardContent className="pt-5">
                     <div className="flex items-center justify-between">
                       <div>
-                        <h3 className="font-semibold text-gray-900 mb-2">情感分析</h3>
-                        <div className="flex items-center gap-2">
+                        <h3 className="font-semibold text-[var(--fh-text)] mb-2 text-sm">情感研判结果</h3>
+                        <div className="flex items-center gap-2.5">
                           {getSentimentBadge(latestScore)}
-                          <span className="text-sm text-gray-600">
-                            评分：{latestScore.toFixed(3)}
+                          <span className="font-mono-num text-xs text-[var(--fh-text-secondary)]">
+                            SCORE {latestScore.toFixed(3)}
                           </span>
                         </div>
                       </div>
                       {analyses && analyses.length > 0 && (
-                        <div className="text-xs text-gray-500">
-                          分析时间：{formatRelativeTime(analyses[0].created_at)}
+                        <div className="font-mono-num text-xs text-[var(--fh-text-secondary)]">
+                          {formatRelativeTime(analyses[0].created_at)}
                         </div>
                       )}
                     </div>
@@ -323,7 +328,7 @@ export default function NewsDetailDrawer({
                     <Badge
                       key={code}
                       variant="outline"
-                      className="text-sm bg-blue-50 text-blue-700 border-blue-200 hover:bg-blue-100 cursor-pointer px-3 py-1"
+                      className="font-mono-num text-xs bg-[var(--fh-surface-muted)] text-[var(--fh-text)] border-[var(--fh-border)] hover:border-[var(--fh-accent)] hover:text-[var(--fh-accent)] cursor-pointer px-2.5 py-1"
                     >
                       <TrendingUp className="w-3 h-3 mr-1" />
                       {code}

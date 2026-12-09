@@ -1,22 +1,45 @@
 import { useState, useEffect, useMemo, useRef, useCallback } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
-import { Card, CardContent, CardHeader, CardTitle, CardFooter } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
-import { Badge } from '@/components/ui/badge'
 import { newsApi, analysisApi } from '@/lib/api-client'
-import { formatRelativeTime } from '@/lib/utils'
-import { RefreshCw, Sparkles, Calendar, Newspaper, TrendingUp, RefreshCcw, ChevronDown, ChevronUp, CheckCircle2, XCircle, MinusCircle, HelpCircle, Search, X, Check, Minus } from 'lucide-react'
+import { cn } from '@/lib/utils'
+import type { News } from '@/types/api'
+import {
+  RefreshCw,
+  Newspaper,
+  RefreshCcw,
+  XCircle,
+  Search,
+  X,
+  Check,
+  Minus,
+  Trash2,
+  Radio,
+  Columns2,
+  LayoutGrid,
+  Table2,
+} from 'lucide-react'
 import NewsDetailDrawer from '@/components/NewsDetailDrawer'
 import { useNewsToolbar } from '@/context/NewsToolbarContext'
 import { useDebounce } from '@/hooks/useDebounce'
-import HighlightText from '@/components/HighlightText'
 import { useModelConfig } from '@/components/ModelSelector'
-import { useGlobalI18n } from '@/store/useLanguageStore'
+import { useGlobalI18n, useLanguageStore } from '@/store/useLanguageStore'
+import {
+  NEWS_SOURCES,
+  VIEW_MODE_STORAGE_KEY,
+  getSourceDisplayName,
+  type NewsViewMode,
+} from '@/components/news/news-utils'
+import NewsSplitReader from '@/components/news/NewsSplitReader'
+import {
+  NewsWireView,
+  NewsEditorialView,
+  NewsTableView,
+} from '@/components/news/NewsViewRenderers'
 
 type FilterType = 'all' | 'pending' | 'positive' | 'negative' | 'neutral'
 
-// 独立的搜索框组件，自己管理内部状态，避免每次输入都重新挂载
 function SearchBox({ onSearch }: { onSearch: (query: string) => void }) {
   const t = useGlobalI18n()
   const [localQuery, setLocalQuery] = useState('')
@@ -25,7 +48,6 @@ function SearchBox({ onSearch }: { onSearch: (query: string) => void }) {
   const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const value = e.target.value
     setLocalQuery(value)
-    // 非组合输入状态下，直接更新搜索词
     if (!isComposingRef.current) {
       onSearch(value)
     }
@@ -33,7 +55,6 @@ function SearchBox({ onSearch }: { onSearch: (query: string) => void }) {
 
   const handleCompositionEnd = (e: React.CompositionEvent<HTMLInputElement>) => {
     isComposingRef.current = false
-    // 组合输入结束后，更新搜索词
     onSearch(e.currentTarget.value)
   }
 
@@ -44,7 +65,7 @@ function SearchBox({ onSearch }: { onSearch: (query: string) => void }) {
 
   return (
     <div className="relative w-full">
-      <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
+      <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--fh-text-secondary)]" />
       <input
         type="text"
         placeholder={t.news.search}
@@ -54,162 +75,76 @@ function SearchBox({ onSearch }: { onSearch: (query: string) => void }) {
         }}
         onCompositionEnd={handleCompositionEnd}
         onChange={handleChange}
-        className="w-full pl-10 pr-10 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 h-10"
+        className="h-8 w-full rounded-lg border border-[var(--fh-border)] bg-[var(--fh-surface-muted)] pl-9 pr-8 text-xs text-[var(--fh-text)] placeholder:text-[var(--fh-text-secondary)] focus:border-[var(--fh-accent)] focus:bg-[var(--fh-surface)] focus:outline-none"
       />
       {localQuery && (
         <button
+          type="button"
           onClick={handleClear}
-          className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 transition-colors"
+          className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--fh-text-secondary)] transition-colors hover:text-[var(--fh-text)]"
           aria-label="清除搜索"
         >
-          <X className="w-4 h-4" />
+          <X className="h-3.5 w-3.5" />
         </button>
       )}
     </div>
   )
 }
 
-// 新闻源配置（国际化在组件内处理）
-const NEWS_SOURCES = [
-  { key: 'all', nameZh: '全部来源', nameEn: 'All Sources', icon: '📰' },
-  { key: 'sina', nameZh: '新浪财经', nameEn: 'Sina Finance', icon: '🌐' },
-  { key: 'tencent', nameZh: '腾讯财经', nameEn: 'Tencent Finance', icon: '🐧' },
-  { key: 'jwview', nameZh: '金融界', nameEn: 'JRJ', icon: '💰' },
-  { key: 'eeo', nameZh: '经济观察网', nameEn: 'EEO', icon: '📊' },
-  { key: 'caijing', nameZh: '财经网', nameEn: 'Caijing', icon: '📈' },
-  { key: 'jingji21', nameZh: '21经济网', nameEn: '21Jingji', icon: '📉' },
-  { key: 'nbd', nameZh: '每日经济新闻', nameEn: 'NBD', icon: '📰' },
-  { key: 'yicai', nameZh: '第一财经', nameEn: 'Yicai', icon: '🎯' },
-  { key: '163', nameZh: '网易财经', nameEn: '163 Finance', icon: '📧' },
-  { key: 'eastmoney', nameZh: '东方财富', nameEn: 'Eastmoney', icon: '💎' },
-]
-
-// 后端可能返回的中文 source 名称到 key 的映射
-const SOURCE_NAME_TO_KEY: Record<string, string> = {
-  '全部来源': 'all',
-  '新浪财经': 'sina',
-  '腾讯财经': 'tencent',
-  '金融界': 'jwview',
-  '经济观察网': 'eeo',
-  '财经网': 'caijing',
-  '21经济网': 'jingji21',
-  '每日经济新闻': 'nbd',
-  '第一财经': 'yicai',
-  '网易财经': '163',
-  '东方财富': 'eastmoney',
-  '东方财富网': 'eastmoney', // 后端可能返回的变体
-  '同花顺财经': 'tonghuashun', // 后端可能返回的其他来源
-  '证券时报': 'securities_times',
-  '证券之星': 'stockstar',
-  '中金在线': 'cnfol',
-  '澎湃新闻': 'thepaper',
-  '证券时报网': 'securities_times_online',
-  '北京商报': 'bbtnews',
-  '卡车之家': 'truckhome',
-  'sogou': 'sogou',
-}
-
-// 扩展的新闻源配置（包含后端可能返回的其他来源）
-const EXTENDED_NEWS_SOURCES: Record<string, { nameZh: string; nameEn: string; icon: string }> = {
-  tonghuashun: { nameZh: '同花顺财经', nameEn: 'Tonghuashun Finance', icon: '📊' },
-  securities_times: { nameZh: '证券时报', nameEn: 'Securities Times', icon: '📰' },
-  stockstar: { nameZh: '证券之星', nameEn: 'Stockstar', icon: '⭐' },
-  cnfol: { nameZh: '中金在线', nameEn: 'CNFOL', icon: '💼' },
-  thepaper: { nameZh: '澎湃新闻', nameEn: 'The Paper', icon: '📰' },
-  securities_times_online: { nameZh: '证券时报网', nameEn: 'Securities Times Online', icon: '📰' },
-  bbtnews: { nameZh: '北京商报', nameEn: 'Beijing Business Today', icon: '📰' },
-  truckhome: { nameZh: '卡车之家', nameEn: 'Truck Home', icon: '🚚' },
-  sogou: { nameZh: '搜狗', nameEn: 'Sogou', icon: '🔍' },
+function readStoredViewMode(): NewsViewMode {
+  try {
+    const raw = window.localStorage.getItem(VIEW_MODE_STORAGE_KEY)
+    if (raw === 'wire' || raw === 'split' || raw === 'editorial' || raw === 'table') {
+      return raw
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return 'wire'
 }
 
 export default function NewsListPage() {
   const t = useGlobalI18n()
+  const { lang } = useLanguageStore()
+  const zh = lang === 'zh'
   const queryClient = useQueryClient()
-  const [expandedStocks, setExpandedStocks] = useState<Set<number>>(new Set())
-  const [gridCols, setGridCols] = useState(3)
+
+  const [viewMode, setViewMode] = useState<NewsViewMode>(readStoredViewMode)
   const [activeFilter, setActiveFilter] = useState<FilterType>('all')
-  const [activeSource, setActiveSource] = useState<string>('all') // 新增：来源筛选
+  const [activeSource, setActiveSource] = useState<string>('all')
+  const [activeTicker, setActiveTicker] = useState<string | null>(null)
   const [analyzingNewsId, setAnalyzingNewsId] = useState<number | null>(null)
-  const [isRefreshing, setIsRefreshing] = useState(false) // 手动管理刷新状态
+  const [isRefreshing, setIsRefreshing] = useState(false)
   const [selectedNewsId, setSelectedNewsId] = useState<number | null>(null)
+  const [splitActiveId, setSplitActiveId] = useState<number | null>(null)
   const [drawerOpen, setDrawerOpen] = useState(false)
-  const [searchQuery, setSearchQuery] = useState('') // 搜索关键词
-  const debouncedSearchQuery = useDebounce(searchQuery, 300) // 防抖处理
-  const [selectedNewsIds, setSelectedNewsIds] = useState<Set<number>>(new Set()) // 批量选择状态
-  const [lastSelectedNewsId, setLastSelectedNewsId] = useState<number | null>(null) // 最后选中的新闻ID（用于Shift范围选择）
-  
-  // 获取新闻源图标
-  const getSourceIcon = useCallback((sourceValue: string) => {
-    // 1. 先尝试直接匹配 key
-    const sourceByKey = NEWS_SOURCES.find(s => s.key === sourceValue)
-    if (sourceByKey) {
-      return sourceByKey.icon
+  const [searchQuery, setSearchQuery] = useState('')
+  const debouncedSearchQuery = useDebounce(searchQuery, 250)
+  const [selectedNewsIds, setSelectedNewsIds] = useState<Set<number>>(new Set())
+  const [lastSelectedNewsId, setLastSelectedNewsId] = useState<number | null>(null)
+  const [expandedStocks, setExpandedStocks] = useState<Set<number>>(new Set())
+
+  const updateViewMode = useCallback((mode: NewsViewMode) => {
+    setViewMode(mode)
+    try {
+      window.localStorage.setItem(VIEW_MODE_STORAGE_KEY, mode)
+    } catch {
+      // ignore storage errors
     }
-    
-    // 2. 尝试通过中文名称映射到 key
-    const mappedKey = SOURCE_NAME_TO_KEY[sourceValue]
-    if (mappedKey) {
-      const source = NEWS_SOURCES.find(s => s.key === mappedKey)
-      if (source) {
-        return source.icon
-      }
-      // 如果在扩展配置中
-      const extendedSource = EXTENDED_NEWS_SOURCES[mappedKey]
-      if (extendedSource) {
-        return extendedSource.icon
-      }
-    }
-    
-    // 3. 尝试在扩展配置中直接查找
-    const extendedSource = EXTENDED_NEWS_SOURCES[sourceValue]
-    if (extendedSource) {
-      return extendedSource.icon
-    }
-    
-    // 4. 默认图标
-    return '📰'
   }, [])
-  
-  // 获取新闻源名称（支持中文 source 名称映射）
-  const getSourceName = useCallback((sourceValue: string) => {
-    // 1. 先尝试直接匹配 key
-    const sourceByKey = NEWS_SOURCES.find(s => s.key === sourceValue)
-    if (sourceByKey) {
-      return t.nav.home === '首页' ? sourceByKey.nameZh : sourceByKey.nameEn
-    }
-    
-    // 2. 尝试通过中文名称映射到 key
-    const mappedKey = SOURCE_NAME_TO_KEY[sourceValue]
-    if (mappedKey) {
-      const source = NEWS_SOURCES.find(s => s.key === mappedKey)
-      if (source) {
-        return t.nav.home === '首页' ? source.nameZh : source.nameEn
-      }
-      // 如果在扩展配置中
-      const extendedSource = EXTENDED_NEWS_SOURCES[mappedKey]
-      if (extendedSource) {
-        return t.nav.home === '首页' ? extendedSource.nameZh : extendedSource.nameEn
-      }
-    }
-    
-    // 3. 尝试在扩展配置中直接查找
-    const extendedSource = EXTENDED_NEWS_SOURCES[sourceValue]
-    if (extendedSource) {
-      return t.nav.home === '首页' ? extendedSource.nameZh : extendedSource.nameEn
-    }
-    
-    // 4. 如果都不匹配，返回原值（可能是英文或未知来源）
-    return sourceValue
-  }, [t])
-  
-  // 使用 useCallback 确保 onSearch 引用稳定，避免 SearchBox 重新渲染
+
+  const getSourceName = useCallback(
+    (sourceValue: string) => getSourceDisplayName(sourceValue, zh),
+    [zh]
+  )
+
   const handleSearch = useCallback((query: string) => {
     setSearchQuery(query)
   }, [])
-  const { setContent } = useNewsToolbar()
-  const modelConfig = useModelConfig() // 获取当前选中的模型配置
 
-  // 监听自定义事件，用于从相关新闻跳转
+  const { setContent } = useNewsToolbar()
+  const modelConfig = useModelConfig()
+
   useEffect(() => {
     const handleNewsSelect = (e: CustomEvent<number>) => {
       setSelectedNewsId(e.detail)
@@ -221,57 +156,57 @@ export default function NewsListPage() {
     }
   }, [])
 
-  // 当切换新闻源时，清空选择状态
   useEffect(() => {
     setSelectedNewsIds(new Set())
     setLastSelectedNewsId(null)
   }, [activeSource])
 
-  // Phase 2: 自动轮询最新新闻（1分钟刷新）
-  const { data: newsList, isLoading, isError, error } = useQuery({
+  const {
+    data: newsList,
+    isLoading,
+    isError,
+    error,
+  } = useQuery<News[], Error>({
     queryKey: ['news', 'latest', activeSource],
-    queryFn: () => newsApi.getLatestNews({ 
-      source: activeSource === 'all' ? undefined : activeSource, 
-      limit: 200  // 增加限制以显示更多新闻
-    }),
-    staleTime: 1 * 60 * 1000,  // 1分钟内数据视为新鲜
-    refetchInterval: 1 * 60 * 1000,  // 每1分钟自动刷新
-    refetchIntervalInBackground: true,  // 后台也刷新
-    retry: 3,  // 失败时重试3次
-    retryDelay: (attemptIndex) => Math.min(1000 * 2 ** attemptIndex, 30000),  // 指数退避重试
-    onError: (error: Error) => {
-      console.error('Failed to fetch news:', error)
-      toast.error(`加载新闻失败: ${error.message}`)
-    },
+    queryFn: () =>
+      newsApi.getLatestNews({
+        source: activeSource === 'all' ? undefined : activeSource,
+        limit: 200,
+      }),
+    staleTime: 1 * 60 * 1000,
+    refetchInterval: 1 * 60 * 1000,
+    refetchIntervalInBackground: true,
+    retry: 3,
+    retryDelay: (attemptIndex) => Math.min(1000 * 2 ** attemptIndex, 30000),
   })
 
-  // 这里保留 dataUpdatedAt，后续可以用于全局最后刷新时间展示
+  useEffect(() => {
+    if (isError && error) {
+      toast.error(`加载新闻失败: ${error.message}`)
+    }
+  }, [isError, error])
 
-  // Phase 2: 强制刷新 mutation
   const refreshMutation = useMutation({
     mutationFn: newsApi.forceRefresh,
     onSuccess: () => {
       toast.success('爬取任务已触发，正在获取最新新闻...')
-      // 等待更长时间让爬取完成（根据日志，爬取大约需要60-120秒）
       const checkInterval = setInterval(() => {
         queryClient.invalidateQueries({ queryKey: ['news', 'latest'] })
-      }, 5000) // 每5秒检查一次
-      
-      // 2分钟后停止轮询并结束
+      }, 5000)
+
       setTimeout(() => {
         clearInterval(checkInterval)
         queryClient.invalidateQueries({ queryKey: ['news', 'latest'] })
-        setIsRefreshing(false) // 结束刷新状态
+        setIsRefreshing(false)
         toast.success('刷新完成！')
-      }, 120000) // 120秒
+      }, 120000)
     },
-    onError: (error: Error) => {
-      setIsRefreshing(false) // 出错也要结束刷新状态
-      toast.error(`刷新失败: ${error.message}`)
+    onError: (err: Error) => {
+      setIsRefreshing(false)
+      toast.error(`刷新失败: ${err.message}`)
     },
   })
 
-  // 分析新闻 mutation
   const analyzeMutation = useMutation({
     mutationFn: (newsId: number) => analysisApi.analyzeNews(newsId, modelConfig),
     onSuccess: (data) => {
@@ -279,19 +214,20 @@ export default function NewsListPage() {
       if (data.success) {
         toast.success(t.news.analysisComplete)
         queryClient.invalidateQueries({ queryKey: ['news'] })
+        queryClient.invalidateQueries({ queryKey: ['analysis'] })
       } else {
         toast.error(`${t.news.analysisFailed}: ${data.error}`)
       }
     },
-    onError: (error: Error) => {
+    onError: (err: Error) => {
       setAnalyzingNewsId(null)
-      toast.error(`${t.news.analysisFailed}: ${error.message}`)
+      toast.error(`${t.news.analysisFailed}: ${err.message}`)
     },
   })
 
-  // 批量分析 mutation
   const batchAnalyzeMutation = useMutation({
-    mutationFn: (newsIds: number[]) => analysisApi.batchAnalyzeNews(newsIds, modelConfig),
+    mutationFn: (newsIds: number[]) =>
+      analysisApi.batchAnalyzeNews(newsIds, modelConfig),
     onSuccess: (data) => {
       if (data.success) {
         const message = t.news.analysisComplete
@@ -299,12 +235,13 @@ export default function NewsListPage() {
           .replace('{failed}', data.failed_count.toString())
         toast.success(message)
         queryClient.invalidateQueries({ queryKey: ['news'] })
+        queryClient.invalidateQueries({ queryKey: ['analysis'] })
       } else {
         toast.error(data.message || '批量分析失败')
       }
     },
-    onError: (error: Error) => {
-      toast.error(`批量分析失败: ${error.message}`)
+    onError: (err: Error) => {
+      toast.error(`批量分析失败: ${err.message}`)
     },
   })
 
@@ -313,207 +250,126 @@ export default function NewsListPage() {
     batchAnalyzeMutation.mutate(Array.from(selectedNewsIds))
   }, [selectedNewsIds, batchAnalyzeMutation])
 
-  const handleBatchReanalyze = useCallback(() => {
-    // 重新分析使用相同的API
-    handleBatchAnalyze()
-  }, [handleBatchAnalyze])
-
-  // 批量删除新闻 mutation
   const batchDeleteMutation = useMutation({
     mutationFn: (newsIds: number[]) => newsApi.batchDeleteNews(newsIds),
     onSuccess: (data) => {
       if (data.success) {
         toast.success(data.message || t.news.deleteSelected)
-        setSelectedNewsIds(new Set()) // 清空选择状态
-        setLastSelectedNewsId(null) // 清除最后选中项
+        setSelectedNewsIds(new Set())
+        setLastSelectedNewsId(null)
         queryClient.invalidateQueries({ queryKey: ['news'] })
       } else {
         toast.error(data.message || '删除失败')
       }
     },
-    onError: (error: Error) => {
-      toast.error(`删除失败: ${error.message}`)
+    onError: (err: Error) => {
+      toast.error(`删除失败: ${err.message}`)
     },
   })
 
-  // 切换新闻选择状态
   const toggleNewsSelection = useCallback((newsId: number) => {
-    setSelectedNewsIds(prev => {
-      const newSet = new Set(prev)
-      if (newSet.has(newsId)) {
-        newSet.delete(newsId)
-      } else {
-        newSet.add(newsId)
-      }
-      return newSet
+    setSelectedNewsIds((prev) => {
+      const next = new Set(prev)
+      if (next.has(newsId)) next.delete(newsId)
+      else next.add(newsId)
+      return next
     })
   }, [])
 
-  // 范围选择函数（用于Shift点击）
-  const selectRange = useCallback((startId: number, endId: number, newsList: Array<{ id: number }>) => {
-    if (!newsList || newsList.length === 0) return
-    
-    const startIndex = newsList.findIndex(n => n.id === startId)
-    const endIndex = newsList.findIndex(n => n.id === endId)
-    
-    if (startIndex === -1 || endIndex === -1) return
-    
-    const minIndex = Math.min(startIndex, endIndex)
-    const maxIndex = Math.max(startIndex, endIndex)
-    
-    setSelectedNewsIds(prev => {
-      const newSet = new Set(prev)
-      for (let i = minIndex; i <= maxIndex; i++) {
-        newSet.add(newsList[i].id)
-      }
-      return newSet
-    })
-  }, [])
+  const selectRange = useCallback(
+    (startId: number, endId: number, items: Array<{ id: number }>) => {
+      if (!items || items.length === 0) return
+      const startIndex = items.findIndex((n) => n.id === startId)
+      const endIndex = items.findIndex((n) => n.id === endId)
+      if (startIndex === -1 || endIndex === -1) return
 
-  // 取消所有选择
+      const minIndex = Math.min(startIndex, endIndex)
+      const maxIndex = Math.max(startIndex, endIndex)
+      setSelectedNewsIds((prev) => {
+        const next = new Set(prev)
+        for (let i = minIndex; i <= maxIndex; i++) {
+          next.add(items[i].id)
+        }
+        return next
+      })
+    },
+    []
+  )
+
   const clearSelection = useCallback(() => {
     setSelectedNewsIds(new Set())
     setLastSelectedNewsId(null)
   }, [])
 
-  // 批量删除
   const handleBatchDelete = useCallback(() => {
-    if (selectedNewsIds.size === 0) {
-      return
-    }
-
+    if (selectedNewsIds.size === 0) return
     const count = selectedNewsIds.size
     const confirmMessage = t.news.confirmDelete.replace('{count}', count.toString())
-    
     if (window.confirm(confirmMessage)) {
       batchDeleteMutation.mutate(Array.from(selectedNewsIds))
     }
   }, [selectedNewsIds, batchDeleteMutation, t])
 
-  const handleForceRefresh = () => {
+  const handleForceRefresh = useCallback(() => {
     if (isRefreshing) {
       toast.warning(t.news.crawling)
       return
     }
-    
-    setIsRefreshing(true) // 立即设置刷新状态，阻止后续点击
+    setIsRefreshing(true)
     refreshMutation.mutate({ source: 'sina' })
-  }
+  }, [isRefreshing, refreshMutation, t.news.crawling])
 
-  // 将搜索框 + 刷新按钮挂到顶部工具栏
   useEffect(() => {
-    // 使用独立的 SearchBox 组件，它自己管理内部状态
-    // 这样 searchQuery 变化时不会导致 input 重新挂载
     const searchBox = <SearchBox onSearch={handleSearch} />
-
     const refreshButton = (
-      <Button
+      <button
+        type="button"
         onClick={handleForceRefresh}
         disabled={isRefreshing}
-        variant="outline"
-        size="sm"
-        className="h-10 rounded-lg border-gray-300 shadow-sm"
+        className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-[var(--fh-border)] bg-[var(--fh-surface)] px-3 text-xs font-medium text-[var(--fh-text)] transition-colors hover:border-[var(--fh-border-strong)] hover:bg-[var(--fh-surface-hover)] disabled:opacity-50"
       >
         <RefreshCw
-          className={`w-4 h-4 mr-2 ${isRefreshing ? 'animate-spin' : ''}`}
+          className={cn('h-3.5 w-3.5 text-[var(--fh-text-secondary)]', isRefreshing && 'animate-spin')}
         />
-        {isRefreshing ? t.news.crawlingProgress : t.news.refreshNow}
-      </Button>
+        <span>{isRefreshing ? t.news.crawlingProgress : t.news.refreshNow}</span>
+      </button>
     )
 
     setContent({ left: searchBox, right: refreshButton })
-
     return () => {
       setContent({ left: null, right: null })
     }
-  }, [isRefreshing, setContent, handleSearch])
+  }, [
+    isRefreshing,
+    setContent,
+    handleSearch,
+    handleForceRefresh,
+    t.news.crawlingProgress,
+    t.news.refreshNow,
+  ])
 
-  const handleAnalyze = (newsId: number) => {
-    setAnalyzingNewsId(newsId)
-    analyzeMutation.mutate(newsId)
-  }
+  const handleAnalyze = useCallback(
+    (newsId: number) => {
+      setAnalyzingNewsId(newsId)
+      analyzeMutation.mutate(newsId)
+    },
+    [analyzeMutation]
+  )
 
-  const toggleStockExpand = (newsId: number) => {
-    setExpandedStocks(prev => {
-      const newSet = new Set(prev)
-      if (newSet.has(newsId)) {
-        newSet.delete(newsId)
-      } else {
-        newSet.add(newsId)
-      }
-      return newSet
+  const toggleStockExpand = useCallback((newsId: number) => {
+    setExpandedStocks((prev) => {
+      const next = new Set(prev)
+      if (next.has(newsId)) next.delete(newsId)
+      else next.add(newsId)
+      return next
     })
-  }
-
-  // 动态计算每行卡片数量，使卡片尽可能接近正方形
-  useEffect(() => {
-    const calculateGridCols = () => {
-      const containerWidth = window.innerWidth - 48 // 减去左右 padding (24px * 2)
-      const idealCardWidth = 380 // 理想卡片宽度，接近 min-h-[480px] 形成正方形
-      const gap = 24 // gap-6 = 24px
-      
-      // 计算可以放下多少列
-      let cols = Math.floor((containerWidth + gap) / (idealCardWidth + gap))
-      
-      // 限制在合理范围内
-      cols = Math.max(1, Math.min(cols, 5))
-      
-      setGridCols(cols)
-    }
-
-    calculateGridCols()
-    window.addEventListener('resize', calculateGridCols)
-    return () => window.removeEventListener('resize', calculateGridCols)
   }, [])
 
-  // 根据股票数量动态计算内容显示行数
-  const getContentLines = (stockCount: number, isExpanded: boolean) => {
-    if (stockCount === 0) {
-      return 8 // 没有股票时显示更多内容
-    }
-    if (isExpanded || stockCount > 6) {
-      return 3 // 展开或股票很多时显示较少内容
-    }
-    if (stockCount <= 3) {
-      return 6 // 股票很少时显示更多内容
-    }
-    return 5 // 默认中等内容
-  }
-
-  const getSentimentBadge = (score: number | null) => {
-    if (score === null) return null
-    if (score > 0.1) {
-      return (
-        <Badge className="bg-green-100 text-green-800 hover:bg-green-100 border-green-200">
-          <span className="mr-1">😊</span>
-          {t.news.positive} {score.toFixed(2)}
-        </Badge>
-      )
-    }
-    if (score < -0.1) {
-      return (
-        <Badge className="bg-red-100 text-red-800 hover:bg-red-100 border-red-200">
-          <span className="mr-1">😰</span>
-          {t.news.negative} {score.toFixed(2)}
-        </Badge>
-      )
-    }
-    return (
-      <Badge variant="outline" className="bg-gray-50 text-gray-700">
-        <span className="mr-1">😐</span>
-        {t.news.neutral} {score.toFixed(2)}
-      </Badge>
-    )
-  }
-
-  // 筛选新闻（情感 + 搜索）
   const filteredNews = useMemo(() => {
     if (!newsList) return []
-    
     const query = debouncedSearchQuery.toLowerCase().trim()
-    
-    return newsList.filter(news => {
-      // 1. 情感筛选
+
+    return newsList.filter((news) => {
       let sentimentMatch = true
       switch (activeFilter) {
         case 'pending':
@@ -526,564 +382,531 @@ export default function NewsListPage() {
           sentimentMatch = news.sentiment_score !== null && news.sentiment_score < -0.1
           break
         case 'neutral':
-          sentimentMatch = news.sentiment_score !== null && news.sentiment_score >= -0.1 && news.sentiment_score <= 0.1
+          sentimentMatch =
+            news.sentiment_score !== null &&
+            news.sentiment_score >= -0.1 &&
+            news.sentiment_score <= 0.1
           break
         default:
           sentimentMatch = true
       }
-      
-      // 2. 搜索匹配（如果没有搜索词，则自动通过）
-      if (!query) return sentimentMatch
-      
+
+      if (!sentimentMatch) return false
+
+      if (activeTicker) {
+        const hasTicker = news.stock_codes?.includes(activeTicker) ?? false
+        if (!hasTicker) return false
+      }
+
+      if (!query) return true
+
       const titleMatch = news.title.toLowerCase().includes(query)
       const contentMatch = news.content.toLowerCase().includes(query)
-      const codeMatch = news.stock_codes?.some(code => code.toLowerCase().includes(query)) || false
+      const codeMatch =
+        news.stock_codes?.some((code) => code.toLowerCase().includes(query)) || false
       const sourceMatch = getSourceName(news.source).toLowerCase().includes(query)
-      
-      const searchMatch = titleMatch || contentMatch || codeMatch || sourceMatch
-      
-      // 3. 返回交集
-      return sentimentMatch && searchMatch
-    })
-  }, [newsList, activeFilter, debouncedSearchQuery, getSourceName])
 
-  // 计算全选状态
+      return titleMatch || contentMatch || codeMatch || sourceMatch
+    })
+  }, [newsList, activeFilter, activeTicker, debouncedSearchQuery, getSourceName])
+
+  // Keyboard shortcuts: 1-4 switch view modes, j/k navigate in split view
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.isContentEditable)
+      ) {
+        return
+      }
+      if (e.metaKey || e.ctrlKey || e.altKey) return
+
+      if (e.key === '1') updateViewMode('wire')
+      else if (e.key === '2') updateViewMode('split')
+      else if (e.key === '3') updateViewMode('editorial')
+      else if (e.key === '4') updateViewMode('table')
+      else if ((e.key === 'j' || e.key === 'k') && viewMode === 'split' && filteredNews.length > 0) {
+        e.preventDefault()
+        const idx = filteredNews.findIndex((n) => n.id === splitActiveId)
+        const nextIdx =
+          e.key === 'j'
+            ? Math.min(filteredNews.length - 1, idx < 0 ? 0 : idx + 1)
+            : Math.max(0, idx < 0 ? 0 : idx - 1)
+        setSplitActiveId(filteredNews[nextIdx].id)
+      }
+    }
+
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [updateViewMode, viewMode, filteredNews, splitActiveId])
+
   const isAllSelected = useMemo(() => {
     if (!filteredNews || filteredNews.length === 0) return false
-    return filteredNews.every(news => selectedNewsIds.has(news.id))
+    return filteredNews.every((news) => selectedNewsIds.has(news.id))
   }, [filteredNews, selectedNewsIds])
 
   const isPartiallySelected = useMemo(() => {
     if (!filteredNews || filteredNews.length === 0) return false
-    const selectedCount = filteredNews.filter(news => selectedNewsIds.has(news.id)).length
+    const selectedCount = filteredNews.filter((news) => selectedNewsIds.has(news.id)).length
     return selectedCount > 0 && selectedCount < filteredNews.length
   }, [filteredNews, selectedNewsIds])
 
-  // 全选/取消全选处理函数
   const handleSelectAll = useCallback(() => {
     if (!filteredNews) return
     if (isAllSelected) {
-      // 取消全选：只取消当前筛选的新闻
-      setSelectedNewsIds(prev => {
-        const newSet = new Set(prev)
-        filteredNews.forEach(news => newSet.delete(news.id))
-        return newSet
+      setSelectedNewsIds((prev) => {
+        const next = new Set(prev)
+        filteredNews.forEach((news) => next.delete(news.id))
+        return next
       })
       setLastSelectedNewsId(null)
     } else {
-      // 全选：选中所有筛选后的新闻
-      setSelectedNewsIds(prev => {
-        const newSet = new Set(prev)
-        filteredNews.forEach(news => newSet.add(news.id))
-        return newSet
+      setSelectedNewsIds((prev) => {
+        const next = new Set(prev)
+        filteredNews.forEach((news) => next.add(news.id))
+        return next
       })
-      // 设置最后选中项为筛选列表的最后一个
       if (filteredNews.length > 0) {
         setLastSelectedNewsId(filteredNews[filteredNews.length - 1].id)
       }
     }
   }, [filteredNews, isAllSelected])
 
-  // 获取卡片样式类
-  const getCardStyle = (sentiment: number | null) => {
-    const baseStyle = "flex flex-col transition-all duration-300 border min-w-0 h-full hover:shadow-lg hover:-translate-y-1"
-    
-    if (sentiment === null) {
-      return `${baseStyle} bg-white border-gray-200 hover:border-primary/30`
-    }
+  const handleCardClick = useCallback(
+    (news: News, e: React.MouseEvent) => {
+      if (
+        (e.target as HTMLElement).closest('button') ||
+        (e.target as HTMLElement).closest('.selection-checkbox')
+      ) {
+        return
+      }
+      const isCommandOrCtrl = e.metaKey || e.ctrlKey
+      const isShift = e.shiftKey
 
-    if (sentiment > 0.1) {
-      // 利好：鲜明的绿色渐变背景 + 深绿边框
-      return `${baseStyle} bg-gradient-to-br from-emerald-100 to-white border-emerald-300 hover:border-emerald-400 hover:shadow-emerald-200/60`
-    }
-    
-    if (sentiment < -0.1) {
-      // 利空：鲜明的红色渐变背景 + 深红边框
-      return `${baseStyle} bg-gradient-to-br from-rose-100 to-white border-rose-300 hover:border-rose-400 hover:shadow-rose-200/60`
-    }
+      if (isCommandOrCtrl) {
+        e.preventDefault()
+        toggleNewsSelection(news.id)
+        setLastSelectedNewsId(news.id)
+        return
+      }
+      if (isShift) {
+        e.preventDefault()
+        if (lastSelectedNewsId !== null) {
+          selectRange(lastSelectedNewsId, news.id, filteredNews)
+        } else {
+          toggleNewsSelection(news.id)
+        }
+        setLastSelectedNewsId(news.id)
+        return
+      }
+      if (selectedNewsIds.has(news.id)) {
+        toggleNewsSelection(news.id)
+        setLastSelectedNewsId(null)
+      } else {
+        setSelectedNewsId(news.id)
+        setDrawerOpen(true)
+      }
+    },
+    [filteredNews, lastSelectedNewsId, selectRange, selectedNewsIds, toggleNewsSelection]
+  )
 
-    // 中性：清晰的蓝色/灰色渐变背景 + 深灰边框
-    return `${baseStyle} bg-gradient-to-br from-slate-100 to-white border-slate-300 hover:border-slate-400 hover:shadow-slate-200/60`
-  }
+  const handleCheckboxClick = useCallback(
+    (news: News, e: React.MouseEvent) => {
+      const isShift = e.shiftKey
+      if (isShift && lastSelectedNewsId !== null) {
+        selectRange(lastSelectedNewsId, news.id, filteredNews)
+      } else {
+        toggleNewsSelection(news.id)
+      }
+      setLastSelectedNewsId(news.id)
+    },
+    [filteredNews, lastSelectedNewsId, selectRange, toggleNewsSelection]
+  )
 
-  // 获取重新分析按钮样式
-  const getAnalyzeButtonStyle = (sentiment: number | null) => {
-    if (sentiment === null) {
-      return "w-full bg-primary hover:bg-primary/90 text-white shadow-sm hover:shadow transition-all"
-    }
-    if (sentiment > 0.1) {
-      return "w-full border-emerald-200 text-emerald-700 hover:bg-emerald-50 hover:border-emerald-300 hover:text-emerald-800 transition-colors"
-    }
-    if (sentiment < -0.1) {
-      return "w-full border-rose-200 text-rose-700 hover:bg-rose-50 hover:border-rose-300 hover:text-rose-800 transition-colors"
-    }
-    return "w-full border-slate-200 text-slate-700 hover:bg-slate-50 hover:border-slate-300 hover:text-slate-800 transition-colors"
-  }
+  const handleOpenDrawer = useCallback((newsId: number) => {
+    setSelectedNewsId(newsId)
+    setDrawerOpen(true)
+  }, [])
+
+  const filterTabs: Array<{ key: FilterType; label: string; color?: string }> = [
+    { key: 'all', label: t.news.all },
+    { key: 'pending', label: t.news.pending },
+    { key: 'positive', label: t.news.positive, color: 'var(--fh-up)' },
+    { key: 'negative', label: t.news.negative, color: 'var(--fh-down)' },
+    { key: 'neutral', label: t.news.neutral },
+  ]
+
+  const viewModes: Array<{
+    key: NewsViewMode
+    label: string
+    icon: typeof Radio
+    shortcut: string
+    tip: string
+  }> = [
+    {
+      key: 'wire',
+      label: zh ? '实时电报' : 'Wire',
+      icon: Radio,
+      shortcut: '1',
+      tip: zh ? '7×24 时间线快讯 + 右侧情绪标的面板 (快捷键 1)' : '7×24 Live Financial Wire (1)',
+    },
+    {
+      key: 'split',
+      label: zh ? '分栏研读' : 'Split',
+      icon: Columns2,
+      shortcut: '2',
+      tip: zh ? '左列表右正文+AI研判沉浸阅读器，支持 J/K 切换 (快捷键 2)' : 'Master-Detail Research Reader (2)',
+    },
+    {
+      key: 'editorial',
+      label: zh ? '财经画报' : 'Editorial',
+      icon: LayoutGrid,
+      shortcut: '3',
+      tip: zh ? '头条焦点横幅 + 双列深度卡片晨报版式 (快捷键 3)' : 'Editorial Broadsheet (3)',
+    },
+    {
+      key: 'table',
+      label: zh ? '量化矩阵' : 'Matrix',
+      icon: Table2,
+      shortcut: '4',
+      tip: zh ? '高密度专业终端口径表格，适合批量筛查 (快捷键 4)' : 'Quant Terminal Matrix (4)',
+    },
+  ]
 
   return (
-    <div className="flex flex-col h-full overflow-hidden">
-      {/* 固定顶部区域：筛选栏和批量操作栏 */}
-      <div className="flex-shrink-0 p-6 pb-4 space-y-4 bg-white border-b border-gray-200 z-10">
-        {/* 筛选栏：新闻源 + 情感筛选 */}
-        <Card className="border-gray-200 shadow-sm">
-        <CardHeader className="pb-4">
-          <div className="flex flex-wrap items-center gap-3">
-            {/* 新闻源筛选 */}
-            <div className="flex flex-wrap items-center gap-1.5 bg-blue-50 p-1 rounded-lg border border-blue-200">
-              {NEWS_SOURCES.map((source) => (
-                <Button
+    <div className="flex h-full flex-col overflow-hidden bg-[var(--fh-bg)]">
+      {/* Unified Sticky Filter & View-Mode Bar */}
+      <div className="z-10 shrink-0 border-b border-[var(--fh-border)] bg-[var(--fh-surface)] px-6 py-3">
+        <div className="mx-auto max-w-[1440px] space-y-2.5">
+          {/* Row 1: Sources */}
+          <div className="flex flex-wrap items-center gap-1.5">
+            {NEWS_SOURCES.map((source) => {
+              const active = activeSource === source.key
+              return (
+                <button
                   key={source.key}
-                  variant={activeSource === source.key ? 'default' : 'ghost'}
-                  size="sm"
+                  type="button"
                   onClick={() => setActiveSource(source.key)}
-                  className={
-                    activeSource === source.key
-                      ? 'bg-white text-blue-600 shadow-sm hover:bg-white/90 text-xs'
-                      : 'text-slate-600 hover:text-blue-600 text-xs'
-                  }
+                  className={cn(
+                    'rounded-md px-2.5 py-1 text-xs font-medium transition-colors',
+                    active
+                      ? 'bg-[var(--fh-ink-panel)] text-[var(--fh-ink-panel-text)]'
+                      : 'bg-[var(--fh-surface-muted)] text-[var(--fh-text-secondary)] hover:text-[var(--fh-text)]'
+                  )}
                 >
-                  <span className="mr-1">{source.icon}</span>
                   {getSourceName(source.key)}
-                </Button>
-              ))}
-            </div>
-            
-            {/* 情感筛选 */}
-            <div className="flex flex-wrap items-center gap-1 bg-slate-50 p-1 rounded-lg border border-slate-200">
-              {/* 全选复选框 */}
+                </button>
+              )
+            })}
+          </div>
+
+          {/* Row 2: Select All + Sentiment Filter + Active Ticker + 4-Mode View Switcher */}
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2">
               <button
+                type="button"
                 onClick={handleSelectAll}
-                className={`flex items-center gap-1.5 px-2 py-1 rounded h-8 transition-colors ${
-                  isAllSelected 
-                    ? 'bg-blue-100 text-blue-700' 
-                    : isPartiallySelected
-                    ? 'bg-blue-50 text-blue-600'
-                    : 'hover:bg-gray-100 text-gray-600'
-                }`}
+                className={cn(
+                  'inline-flex h-8 items-center gap-2 rounded-lg border px-2.5 text-xs font-medium transition-colors',
+                  isAllSelected || isPartiallySelected
+                    ? 'border-[var(--fh-accent-border)] bg-[var(--fh-accent-soft)] text-[var(--fh-text)]'
+                    : 'border-[var(--fh-border)] bg-[var(--fh-surface)] text-[var(--fh-text-secondary)] hover:text-[var(--fh-text)]'
+                )}
                 aria-label={isAllSelected ? t.news.deselectAll : t.news.selectAll}
               >
-                <div className={`w-4 h-4 rounded border-2 flex items-center justify-center transition-all ${
-                  isAllSelected 
-                    ? 'bg-blue-500 border-blue-500' 
-                    : isPartiallySelected
-                    ? 'bg-blue-100 border-blue-500'
-                    : 'border-gray-300 bg-white'
-                }`}>
-                  {isAllSelected && <Check className="w-3 h-3 text-white" />}
-                  {isPartiallySelected && <Minus className="w-3 h-3 text-blue-600" />}
-                </div>
-                <span className="text-xs font-medium">
-                  {isAllSelected ? t.news.deselectAll : t.news.selectAll}
+                <span
+                  className={cn(
+                    'flex h-4 w-4 items-center justify-center rounded border transition-colors',
+                    isAllSelected
+                      ? 'border-[var(--fh-accent)] bg-[var(--fh-accent)] text-white'
+                      : isPartiallySelected
+                        ? 'border-[var(--fh-accent)] bg-[var(--fh-accent-soft)] text-[var(--fh-accent)]'
+                        : 'border-[var(--fh-border-strong)] bg-[var(--fh-surface)]'
+                  )}
+                >
+                  {isAllSelected && <Check className="h-3 w-3" strokeWidth={2.5} />}
+                  {isPartiallySelected && <Minus className="h-3 w-3" strokeWidth={2.5} />}
                 </span>
+                <span>{isAllSelected ? t.news.deselectAll : t.news.selectAll}</span>
               </button>
-              
-                <Button
-                  variant={activeFilter === 'all' ? 'default' : 'ghost'}
-                  size="sm"
-                  onClick={() => setActiveFilter('all')}
-                className={`h-8 ${
-                  activeFilter === 'all'
-                    ? 'bg-white text-primary shadow-sm hover:bg-white/90'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-                >
-                  {t.news.all}
-                </Button>
-                <Button
-                  variant={activeFilter === 'pending' ? 'default' : 'ghost'}
-                  size="sm"
-                  onClick={() => setActiveFilter('pending')}
-                className={`h-8 ${
-                  activeFilter === 'pending'
-                    ? 'bg-white text-orange-600 shadow-sm hover:bg-white/90'
-                    : 'text-slate-600 hover:text-orange-600'
-                }`}
-                >
-                  <HelpCircle className="w-3.5 h-3.5 mr-1.5" />
-                  {t.news.pending}
-                </Button>
-                <Button
-                  variant={activeFilter === 'positive' ? 'default' : 'ghost'}
-                  size="sm"
-                  onClick={() => setActiveFilter('positive')}
-                className={`h-8 ${
-                  activeFilter === 'positive'
-                    ? 'bg-white text-emerald-600 shadow-sm hover:bg-white/90'
-                    : 'text-slate-600 hover:text-emerald-600'
-                }`}
-                >
-                  <CheckCircle2 className="w-3.5 h-3.5 mr-1.5" />
-                  {t.news.positive}
-                </Button>
-                <Button
-                  variant={activeFilter === 'negative' ? 'default' : 'ghost'}
-                  size="sm"
-                  onClick={() => setActiveFilter('negative')}
-                className={`h-8 ${
-                  activeFilter === 'negative'
-                    ? 'bg-white text-rose-600 shadow-sm hover:bg-white/90'
-                    : 'text-slate-600 hover:text-rose-600'
-                }`}
-                >
-                  <XCircle className="w-3.5 h-3.5 mr-1.5" />
-                  {t.news.negative}
-                </Button>
-                <Button
-                  variant={activeFilter === 'neutral' ? 'default' : 'ghost'}
-                  size="sm"
-                  onClick={() => setActiveFilter('neutral')}
-                className={`h-8 ${
-                  activeFilter === 'neutral'
-                    ? 'bg-white text-slate-600 shadow-sm hover:bg-white/90'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-                >
-                  <MinusCircle className="w-3.5 h-3.5 mr-1.5" />
-                  {t.news.neutral}
-              </Button>
-            </div>
-          </div>
-        </CardHeader>
-      </Card>
 
-      {/* 批量操作栏 */}
-      {selectedNewsIds.size > 0 && (
-        <Card className="border-blue-200 bg-blue-50 shadow-sm">
-          <CardContent className="p-4">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-4">
-                <span className="text-sm font-medium text-gray-700">
-                  {t.news.selectedItems.replace('{count}', selectedNewsIds.size.toString())}
-                </span>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={clearSelection}
-                  className="text-blue-600 hover:text-blue-700 hover:bg-blue-100"
-                >
-                  {t.news.cancelSelection}
-                </Button>
-              </div>
-              <div className="flex items-center gap-2">
-                {/* 根据筛选条件显示不同的分析按钮 */}
-                {activeFilter === 'pending' ? (
-                  <Button
-                    onClick={handleBatchAnalyze}
-                    disabled={batchAnalyzeMutation.isPending}
-                    size="sm"
-                    className="bg-blue-600 hover:bg-blue-700 text-white"
-                  >
-                    {batchAnalyzeMutation.isPending ? (
-                      <>
-                        <RefreshCw className="w-4 h-4 mr-2 animate-spin" />
-                        {t.news.analyzingSelected.replace('{count}', selectedNewsIds.size.toString())}
-                      </>
-                    ) : (
-                      <>
-                        <Sparkles className="w-4 h-4 mr-2" />
-                        {t.news.analyzeAll}
-                      </>
-                    )}
-                  </Button>
-                ) : (activeFilter === 'positive' || activeFilter === 'negative' || activeFilter === 'neutral') ? (
-                  <Button
-                    onClick={handleBatchReanalyze}
-                    disabled={batchAnalyzeMutation.isPending}
-                    size="sm"
-                    className="bg-blue-600 hover:bg-blue-700 text-white"
-                  >
-                    {batchAnalyzeMutation.isPending ? (
-                      <>
-                        <RefreshCw className="w-4 h-4 mr-2 animate-spin" />
-                        {t.news.analyzingSelected.replace('{count}', selectedNewsIds.size.toString())}
-                      </>
-                    ) : (
-                      <>
-                        <RefreshCcw className="w-4 h-4 mr-2" />
-                        {t.news.reanalyzeAll}
-                      </>
-                    )}
-                  </Button>
-                ) : null}
-                
-                {/* 删除按钮 */}
-                <Button
-                  variant="destructive"
-                  size="sm"
-                  onClick={handleBatchDelete}
-                  disabled={batchDeleteMutation.isPending}
-                  className="bg-red-600 hover:bg-red-700 text-white"
-                >
-                  {batchDeleteMutation.isPending ? (
-                    <>
-                      <RefreshCw className="w-4 h-4 mr-2 animate-spin" />
-                      {t.common.loading}
-                    </>
-                  ) : (
-                    t.news.deleteSelected
-                  )}
-                </Button>
-              </div>
-            </div>
-          </CardContent>
-        </Card>
-      )}
-      </div>
+              <span className="h-4 w-px bg-[var(--fh-border)]" aria-hidden="true" />
 
-      {/* 可滚动的新闻列表区域 */}
-      <div className="flex-1 overflow-y-auto p-6 pt-4 min-h-0">
-        <div 
-          className="grid gap-6"
-          style={{
-            gridTemplateColumns: `repeat(${gridCols}, minmax(0, 1fr))`
-          }}
-        >
-        {isLoading ? (
-          <div className="col-span-full text-center py-12 text-gray-500">
-            <div className="inline-block animate-spin rounded-full h-8 w-8 border-b-2 border-primary"></div>
-            <p className="mt-4">{t.common.loading}</p>
-          </div>
-        ) : isError ? (
-          <div className="col-span-full text-center py-12">
-            <div className="text-red-500 mb-4">
-              <XCircle className="w-12 h-12 mx-auto mb-2" />
-              <p className="text-lg font-semibold">加载失败</p>
-              <p className="text-sm mt-2 text-gray-600">{error?.message || '未知错误'}</p>
-            </div>
-            <Button
-              onClick={() => queryClient.invalidateQueries({ queryKey: ['news', 'latest'] })}
-              variant="outline"
-            >
-              <RefreshCw className="w-4 h-4 mr-2" />
-              重试
-            </Button>
-          </div>
-        ) : filteredNews && filteredNews.length > 0 ? (
-          filteredNews.map((news) => (
-            <Card 
-              key={news.id} 
-              className={`${getCardStyle(news.sentiment_score)} cursor-pointer hover:shadow-lg transition-shadow relative ${
-                selectedNewsIds.has(news.id) ? 'border-blue-500 border-2' : ''
-              }`}
-              onClick={(e) => {
-                // 阻止按钮和选择框点击事件冒泡
-                if ((e.target as HTMLElement).closest('button') || 
-                    (e.target as HTMLElement).closest('.selection-checkbox')) {
-                  return
-                }
-                
-                const isCommandOrCtrl = e.metaKey || e.ctrlKey
-                const isShift = e.shiftKey
-                
-                // Command/Ctrl + 点击：多选模式
-                if (isCommandOrCtrl) {
-                  e.preventDefault()
-                  toggleNewsSelection(news.id)
-                  setLastSelectedNewsId(news.id)
-                  return
-                }
-                
-                // Shift + 点击：范围选择
-                if (isShift) {
-                  e.preventDefault()
-                  if (lastSelectedNewsId !== null) {
-                    selectRange(lastSelectedNewsId, news.id, filteredNews)
-                  } else {
-                    // 如果没有上次选中项，只选中当前项
-                    toggleNewsSelection(news.id)
-                  }
-                  setLastSelectedNewsId(news.id)
-                  return
-                }
-                
-                // 普通点击：如果已选中则切换选择，否则打开详情
-                if (selectedNewsIds.has(news.id)) {
-                  toggleNewsSelection(news.id)
-                  setLastSelectedNewsId(null)
-                } else {
-                  setSelectedNewsId(news.id)
-                  setDrawerOpen(true)
-                }
-              }}
-            >
-              <CardHeader className="pb-2 flex-shrink-0 relative">
-                {/* 选择框 */}
-                <button
-                  className={`selection-checkbox absolute top-2 right-2 w-5 h-5 rounded-full flex items-center justify-center transition-all z-10 ${
-                    selectedNewsIds.has(news.id)
-                      ? 'bg-blue-500 hover:bg-blue-600'
-                      : 'border-2 border-gray-300 hover:border-gray-400 bg-white'
-                  }`}
-                  onClick={(e) => {
-                    e.stopPropagation()
-                    const isCommandOrCtrl = e.metaKey || e.ctrlKey
-                    const isShift = e.shiftKey
-                    
-                    if (isCommandOrCtrl || isShift) {
-                      // 键盘修饰键时，使用与卡片相同的逻辑
-                      if (isShift && lastSelectedNewsId !== null) {
-                        selectRange(lastSelectedNewsId, news.id, filteredNews)
-                      } else {
-                        toggleNewsSelection(news.id)
-                      }
-                      setLastSelectedNewsId(news.id)
-                    } else {
-                      // 普通点击选择框
-                      toggleNewsSelection(news.id)
-                      setLastSelectedNewsId(news.id)
-                    }
-                  }}
-                  aria-label={selectedNewsIds.has(news.id) ? '取消选择' : '选择'}
-                >
-                  {selectedNewsIds.has(news.id) && (
-                    <Check className="w-3 h-3 text-white" />
-                  )}
-                </button>
-                <CardTitle className="text-base leading-tight font-semibold text-gray-900 line-clamp-2 mb-1.5 min-h-[44px] pr-7">
-                  <HighlightText text={news.title} highlight={debouncedSearchQuery} />
-                </CardTitle>
-                <div className="flex items-center gap-2 text-xs text-gray-500">
-                  <div className="flex items-center gap-1">
-                    <Calendar className="w-3 h-3" />
-                    <span>{formatRelativeTime(news.publish_time || news.created_at, t.time)}</span>
-                  </div>
-                  <span>•</span>
-                  <div className="flex items-center gap-1">
-                    <span>{getSourceIcon(news.source)}</span>
-                    <span>{getSourceName(news.source)}</span>
-                  </div>
-                </div>
-              </CardHeader>
-              
-              <CardContent className="flex-1 flex flex-col pb-3 pt-2 overflow-hidden">
-                <div 
-                  className="text-sm text-gray-600 mb-3 leading-relaxed flex-shrink-0"
-                  style={{
-                    display: '-webkit-box',
-                    WebkitLineClamp: getContentLines(
-                      news.stock_codes?.length || 0,
-                      expandedStocks.has(news.id)
-                    ),
-                    WebkitBoxOrient: 'vertical',
-                    overflow: 'hidden'
-                  }}
-                >
-                  <HighlightText text={news.content} highlight={debouncedSearchQuery} />
-                </div>
-                
-                <div className="mt-auto space-y-2">
-                  {news.stock_codes && news.stock_codes.length > 0 && (
-                    <div className="space-y-1.5">
-                      <div className="flex flex-wrap gap-1.5">
-                        {(expandedStocks.has(news.id) 
-                          ? news.stock_codes 
-                          : news.stock_codes.slice(0, 6)
-                        ).map((code) => (
-                          <Badge 
-                            key={code} 
-                            variant="outline" 
-                            className="text-xs bg-blue-50 text-blue-700 border-blue-200 hover:bg-blue-100 px-2 py-0.5"
-                          >
-                            <TrendingUp className="w-3 h-3 mr-0.5" />
-                            {code}
-                          </Badge>
-                        ))}
-                      </div>
-                      {news.stock_codes.length > 6 && (
-                        <button
-                          onClick={() => toggleStockExpand(news.id)}
-                          className="text-xs text-primary hover:text-primary/80 flex items-center gap-0.5 transition-colors pt-0.5"
-                        >
-                          {expandedStocks.has(news.id) ? (
-                            <>
-                              <ChevronUp className="w-3 h-3" />
-                              {t.news.collapse} ({news.stock_codes.length} {t.news.stocks})
-                            </>
-                          ) : (
-                            <>
-                              <ChevronDown className="w-3 h-3" />
-                              {t.news.expandMore} ({news.stock_codes.length - 6})
-                            </>
-                          )}
-                        </button>
+              {/* Sentiment Segmented Filter */}
+              <div className="inline-flex flex-wrap items-center gap-0.5 rounded-lg border border-[var(--fh-border)] bg-[var(--fh-surface-muted)] p-0.5">
+                {filterTabs.map((tab) => {
+                  const active = activeFilter === tab.key
+                  return (
+                    <button
+                      key={tab.key}
+                      type="button"
+                      onClick={() => setActiveFilter(tab.key)}
+                      className={cn(
+                        'inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium transition-all',
+                        active
+                          ? 'bg-[var(--fh-surface)] text-[var(--fh-text)] shadow-xs'
+                          : 'text-[var(--fh-text-secondary)] hover:text-[var(--fh-text)]'
                       )}
-                    </div>
-                  )}
+                    >
+                      {tab.color && (
+                        <span
+                          className="h-1.5 w-1.5 rounded-full"
+                          style={{ backgroundColor: tab.color }}
+                        />
+                      )}
+                      <span>{tab.label}</span>
+                    </button>
+                  )
+                })}
+              </div>
 
-                  {news.sentiment_score !== null && (
-                    <div className="flex items-center pt-0.5">
-                      {getSentimentBadge(news.sentiment_score)}
-                    </div>
-                  )}
-                </div>
-              </CardContent>
-
-              <CardFooter className="pt-2 pb-4 px-6 flex-shrink-0">
-                <Button
-                  onClick={() => handleAnalyze(news.id)}
-                  disabled={analyzingNewsId === news.id}
-                  size="sm"
-                  className={getAnalyzeButtonStyle(news.sentiment_score)}
-                  variant={news.sentiment_score !== null ? 'outline' : 'default'}
+              {activeTicker && (
+                <button
+                  type="button"
+                  onClick={() => setActiveTicker(null)}
+                  className="font-mono-num inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--fh-accent-border)] bg-[var(--fh-accent-soft)] px-2.5 text-xs font-semibold text-[var(--fh-accent)] transition-opacity hover:opacity-80"
                 >
-                  {analyzingNewsId === news.id ? (
-                    <>
-                      <RefreshCw className="w-4 h-4 mr-2 animate-spin" />
-                      {t.news.analyzing}
-                    </>
-                  ) : news.sentiment_score !== null ? (
-                    <>
-                      <RefreshCcw className="w-4 h-4 mr-2" />
-                      {t.news.reanalyze}
-                    </>
-                  ) : (
-                    <>
-                      <Sparkles className="w-4 h-4 mr-2" />
-                      {t.news.analyze}
-                    </>
-                  )}
-                </Button>
-              </CardFooter>
-            </Card>
-          ))
-        ) : (
-          <div className="col-span-full text-center py-16">
-            <div className="text-gray-400 mb-2">
-              {debouncedSearchQuery ? (
-                <Search className="w-16 h-16 mx-auto opacity-50" />
-              ) : (
-              <Newspaper className="w-16 h-16 mx-auto opacity-50" />
+                  <span>
+                    {zh ? '标的' : 'Ticker'}: {activeTicker}
+                  </span>
+                  <X className="h-3 w-3" />
+                </button>
               )}
             </div>
-            {debouncedSearchQuery ? (
-              <>
-                <p className="text-gray-500 text-lg">{t.news.noNewsFound} "{debouncedSearchQuery}" {t.news.relatedNews}</p>
-                <p className="text-gray-400 text-sm mt-1">{t.news.tryOtherKeywords}</p>
-              </>
-            ) : (
-              <>
-            <p className="text-gray-500 text-lg">{t.news.noNews}</p>
-            <p className="text-gray-400 text-sm mt-1">{t.news.pleaseCrawl}</p>
-              </>
-            )}
+
+            {/* Right: Count + 4-Mode View Switcher */}
+            <div className="flex flex-wrap items-center gap-3">
+              <span className="font-mono-num text-xs text-[var(--fh-text-secondary)]">
+                {zh ? `共 ${filteredNews.length} 条情报` : `${filteredNews.length} briefs`}
+              </span>
+
+              <div
+                className="inline-flex items-center gap-0.5 rounded-lg border border-[var(--fh-border)] bg-[var(--fh-surface-muted)] p-0.5"
+                role="tablist"
+                aria-label={zh ? '新闻展示模式' : 'News display mode'}
+              >
+                {viewModes.map((mode) => {
+                  const Icon = mode.icon
+                  const active = viewMode === mode.key
+                  return (
+                    <button
+                      key={mode.key}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      title={mode.tip}
+                      onClick={() => updateViewMode(mode.key)}
+                      className={cn(
+                        'inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium transition-all',
+                        active
+                          ? 'border border-[var(--fh-accent-border)] bg-[var(--fh-surface)] text-[var(--fh-text)] shadow-xs'
+                          : 'border border-transparent text-[var(--fh-text-secondary)] hover:text-[var(--fh-text)]'
+                      )}
+                    >
+                      <Icon
+                        className={cn(
+                          'h-3.5 w-3.5',
+                          active ? 'text-[var(--fh-accent)]' : 'opacity-75'
+                        )}
+                      />
+                      <span>{mode.label}</span>
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
           </div>
-        )}
+
+          {/* Batch Action Bar */}
+          {selectedNewsIds.size > 0 && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-[var(--fh-border-strong)] bg-[var(--fh-surface-muted)] px-4 py-2 text-[var(--fh-text)]">
+              <div className="flex items-center gap-3">
+                <span className="font-mono-num text-xs font-medium">
+                  {t.news.selectedItems.replace('{count}', selectedNewsIds.size.toString())}
+                </span>
+                <button
+                  type="button"
+                  onClick={clearSelection}
+                  className="text-xs font-medium text-[var(--fh-accent)] hover:underline"
+                >
+                  {t.news.cancelSelection}
+                </button>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleBatchAnalyze}
+                  disabled={batchAnalyzeMutation.isPending}
+                  className="inline-flex h-7 items-center gap-1.5 rounded-md bg-[var(--fh-ink-panel)] px-3 text-xs font-medium text-[var(--fh-ink-panel-text)] disabled:opacity-50"
+                >
+                  {batchAnalyzeMutation.isPending ? (
+                    <>
+                      <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+                      {t.news.analyzingSelected.replace(
+                        '{count}',
+                        selectedNewsIds.size.toString()
+                      )}
+                    </>
+                  ) : activeFilter === 'positive' ||
+                    activeFilter === 'negative' ||
+                    activeFilter === 'neutral' ? (
+                    <>
+                      <RefreshCcw className="h-3.5 w-3.5" />
+                      {t.news.reanalyzeAll}
+                    </>
+                  ) : (
+                    <span>{t.news.analyzeAll}</span>
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleBatchDelete}
+                  disabled={batchDeleteMutation.isPending}
+                  className="inline-flex h-7 items-center gap-1.5 rounded-md border border-[var(--fh-danger)]/35 bg-[var(--fh-danger)]/10 px-3 text-xs font-medium text-[var(--fh-danger)] transition-colors hover:bg-[var(--fh-danger)]/15 disabled:opacity-50"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  <span>
+                    {batchDeleteMutation.isPending ? t.common.loading : t.news.deleteSelected}
+                  </span>
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       </div>
 
-      {/* 新闻详情抽屉 */}
+      {/* Main Content Area */}
+      <div
+        className={cn(
+          'min-h-0 flex-1 px-6 py-4',
+          viewMode === 'split' ? 'overflow-hidden' : 'overflow-y-auto'
+        )}
+      >
+        {isLoading ? (
+          <div className="fh-panel mx-auto flex h-64 max-w-[1360px] flex-col items-center justify-center gap-3">
+            <RefreshCw className="h-5 w-5 animate-spin text-[var(--fh-accent)]" />
+            <p className="text-sm text-[var(--fh-text-secondary)]">{t.common.loading}</p>
+          </div>
+        ) : isError ? (
+          <div className="fh-panel mx-auto flex max-w-[1360px] flex-col items-center justify-center px-6 py-16 text-center">
+            <XCircle className="mb-3 h-8 w-8 text-[var(--fh-danger)]" />
+            <p className="text-base font-semibold text-[var(--fh-text)]">
+              {zh ? '情报流加载失败' : 'Failed to load feed'}
+            </p>
+            <p className="mt-1 text-xs text-[var(--fh-text-secondary)]">
+              {error?.message || '未知错误'}
+            </p>
+            <Button
+              onClick={() => queryClient.invalidateQueries({ queryKey: ['news', 'latest'] })}
+              variant="outline"
+              size="sm"
+              className="mt-4"
+            >
+              <RefreshCw className="mr-1.5 h-3.5 w-3.5" />
+              {zh ? '重试' : 'Retry'}
+            </Button>
+          </div>
+        ) : filteredNews.length > 0 ? (
+          viewMode === 'wire' ? (
+            <NewsWireView
+              items={filteredNews}
+              selectedNewsIds={selectedNewsIds}
+              onCardClick={handleCardClick}
+              onCheckboxClick={handleCheckboxClick}
+              analyzingNewsId={analyzingNewsId}
+              onAnalyze={handleAnalyze}
+              onOpenDrawer={handleOpenDrawer}
+              expandedStocks={expandedStocks}
+              onToggleStockExpand={toggleStockExpand}
+              searchQuery={debouncedSearchQuery}
+              zh={zh}
+              onQuickFilterSentiment={setActiveFilter}
+              onQuickFilterTicker={(code) =>
+                setActiveTicker((prev) => (prev === code ? null : code))
+              }
+            />
+          ) : viewMode === 'split' ? (
+            <NewsSplitReader
+              items={filteredNews}
+              activeId={splitActiveId}
+              onSelectActive={setSplitActiveId}
+              selectedNewsIds={selectedNewsIds}
+              onToggleSelect={(id, e) => {
+                const found = filteredNews.find((n) => n.id === id)
+                if (found && e) handleCheckboxClick(found, e)
+                else toggleNewsSelection(id)
+              }}
+              analyzingNewsId={analyzingNewsId}
+              onAnalyze={handleAnalyze}
+              onOpenDrawer={handleOpenDrawer}
+              searchQuery={debouncedSearchQuery}
+              zh={zh}
+            />
+          ) : viewMode === 'editorial' ? (
+            <NewsEditorialView
+              items={filteredNews}
+              selectedNewsIds={selectedNewsIds}
+              onCardClick={handleCardClick}
+              onCheckboxClick={handleCheckboxClick}
+              analyzingNewsId={analyzingNewsId}
+              onAnalyze={handleAnalyze}
+              onOpenDrawer={handleOpenDrawer}
+              expandedStocks={expandedStocks}
+              onToggleStockExpand={toggleStockExpand}
+              searchQuery={debouncedSearchQuery}
+              zh={zh}
+            />
+          ) : (
+            <NewsTableView
+              items={filteredNews}
+              selectedNewsIds={selectedNewsIds}
+              onCardClick={handleCardClick}
+              onCheckboxClick={handleCheckboxClick}
+              analyzingNewsId={analyzingNewsId}
+              onAnalyze={handleAnalyze}
+              onOpenDrawer={handleOpenDrawer}
+              expandedStocks={expandedStocks}
+              onToggleStockExpand={toggleStockExpand}
+              searchQuery={debouncedSearchQuery}
+              zh={zh}
+            />
+          )
+        ) : (
+          <div className="fh-panel mx-auto flex max-w-[1360px] flex-col items-center justify-center px-6 py-20 text-center">
+            <Newspaper className="mb-3 h-10 w-10 text-[var(--fh-text-secondary)]/35" />
+            <p className="text-sm font-medium text-[var(--fh-text)]">
+              {debouncedSearchQuery || activeTicker
+                ? zh
+                  ? '没有匹配当前筛选条件的情报'
+                  : 'No matching briefs'
+                : t.news.noNews}
+            </p>
+            {(debouncedSearchQuery || activeTicker || activeFilter !== 'all') && (
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveTicker(null)
+                  setActiveFilter('all')
+                  setSearchQuery('')
+                }}
+                className="mt-3 text-xs font-medium text-[var(--fh-accent)] hover:underline"
+              >
+                {zh ? '重置筛选条件' : 'Reset filters'}
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+
       <NewsDetailDrawer
         newsId={selectedNewsId}
         open={drawerOpen}
-        onOpenChange={(open) => {
-          setDrawerOpen(open)
-          if (!open) {
-            // 延迟清除newsId，避免关闭动画时闪烁
-            setTimeout(() => setSelectedNewsId(null), 300)
-          }
-        }}
+        onOpenChange={setDrawerOpen}
       />
     </div>
   )
 }
-
