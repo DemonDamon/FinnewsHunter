@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FinnewsHunter · 方向一 · 头条</title>
+<style>
+  :root {
+    --paper: #E7E2D6;
+    --ink: #1A1814;
+    --mute: #5E584E;
+    --line: #1A1814;
+    --up: #C4382B;
+    --down: #1F6B52;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body {
+    background: var(--paper);
+    color: var(--ink);
+    font-family: "Songti SC", "Source Han Serif SC", "Noto Serif SC", serif;
+    font-size: 16px;
+    line-height: 1.45;
+  }
+  button, a { font: inherit; color: inherit; }
+  button {
+    background: none;
+    border: 0;
+    padding: 12px 0;
+    min-height: 44px;
+    cursor: pointer;
+  }
+  .frame { min-height: 100vh; display: flex; flex-direction: column; padding: 28px 48px 36px; }
+  header { display: flex; justify-content: space-between; align-items: baseline; gap: 24px; }
+  .brand { font-family: "PingFang SC", "Noto Sans SC", sans-serif; font-size: 14px; letter-spacing: 0.08em; }
+  nav { display: flex; gap: 28px; }
+  nav button[aria-current="true"] { box-shadow: inset 0 -2px 0 var(--ink); }
+  .note { font-family: "PingFang SC", sans-serif; font-size: 12px; color: var(--mute); }
+  main { flex: 1; display: flex; flex-direction: column; padding-top: 72px; }
+  .wires { margin-top: auto; }
+  .lead {
+    margin: 0;
+    font-size: clamp(52px, 6.4vw, 92px);
+    font-weight: 700;
+    line-height: 0.96;
+    letter-spacing: -0.03em;
+    max-width: 16ch;
+  }
+  .meta {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-end;
+    gap: 32px;
+    margin-top: 28px;
+    padding-top: 16px;
+    border-top: 1px solid var(--line);
+    font-family: "PingFang SC", "Noto Sans SC", sans-serif;
+  }
+  .stock { font-size: 18px; }
+  .stock b { font-weight: 600; }
+  .up { color: var(--up); }
+  .wires { list-style: none; margin: auto 0 0; padding: 0; }
+  .wires li {
+    display: grid;
+    grid-template-columns: 64px 96px 1fr;
+    gap: 16px;
+    padding: 10px 0;
+    border-top: 1px solid rgba(26, 24, 20, 0.18);
+    font-family: "PingFang SC", "Noto Sans SC", sans-serif;
+    font-size: 15px;
+  }
+  .wires time, .wires .src { color: var(--mute); }
+  .chart-wrap { display: none; margin-top: 12px; }
+  body[data-view="stock"] .lead { font-size: clamp(32px, 3vw, 44px); max-width: 28ch; }
+  body[data-view="stock"] .chart-wrap { display: block; }
+  svg { width: 100%; height: 280px; display: block; }
+  .caption { font-family: "PingFang SC", sans-serif; font-size: 13px; color: var(--mute); margin: 8px 0 0; }
+</style>
+</head>
+<body data-view="brief">
+  <div class="frame">
+    <header>
+      <div class="brand">FinnewsHunter</div>
+      <nav>
+        <button type="button" data-go="brief" aria-current="true">晨报</button>
+        <button type="button" data-go="stock">个股</button>
+        <button type="button" data-go="brief">新闻流</button>
+      </nav>
+      <div class="note">示意 · 非实时行情</div>
+    </header>
+    <main>
+      <div class="chart-wrap" id="chart">
+        <svg viewBox="0 0 960 280" role="img" aria-label="示意 K 线，不是行情">
+          <line x1="0" y1="240" x2="960" y2="240" stroke="#1A1814" stroke-width="1"/>
+          <g fill="#C4382B">
+            <rect x="80" y="150" width="18" height="46"/>
+            <rect x="160" y="120" width="18" height="70"/>
+            <rect x="320" y="90" width="18" height="60"/>
+            <rect x="480" y="70" width="18" height="80"/>
+            <rect x="640" y="54" width="18" height="50"/>
+            <rect x="800" y="40" width="22" height="64"/>
+          </g>
+          <g fill="#1F6B52">
+            <rect x="240" y="160" width="18" height="40"/>
+            <rect x="400" y="130" width="18" height="36"/>
+            <rect x="560" y="110" width="18" height="44"/>
+            <rect x="720" y="96" width="18" height="30"/>
+          </g>
+        </svg>
+        <p class="caption">后端未连接。这根线只说明版式，不表示 600519 的价格。</p>
+      </div>
+      <h1 class="lead">消费龙头的晨会纪要，先被读到</h1>
+      <div class="meta">
+        <p class="stock"><b>600519</b> 贵州茅台 <span class="up">涨</span></p>
+        <p class="note">来源在句子旁边，不在图标里</p>
+      </div>
+      <ul class="wires">
+        <li><time>07:41</time><span class="src">新浪财经</span><span>示意 · 白酒在盘前被反复提到</span></li>
+        <li><time>07:36</time><span class="src">第一财经</span><span>示意 · 纪要只谈到估值，没有交易指令</span></li>
+        <li><time>07:22</time><span class="src">东方财富</span><span>示意 · 同一条新闻被第二家源复述</span></li>
+        <li><time>07:05</time><span class="src">证券时报</span><span>示意 · 量能还没有被确认</span></li>
+      </ul>
+    </main>
+  </div>
+  <script>
+    const buttons = document.querySelectorAll("[data-go]");
+    buttons.forEach((button) => {
+      button.addEventListener("click", () => {
+        document.body.dataset.view = button.dataset.go;
+        buttons.forEach((item) => item.removeAttribute("aria-current"));
+        button.setAttribute("aria-current", "true");
+      });
+    });
+  </script>
+</body>
+</html>

@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FinnewsHunter · 方向二 · 三栏</title>
+<style>
+  :root {
+    --bg: #14161C;
+    --panel: #1B1E26;
+    --ink: #E7E4DC;
+    --mute: #9C978C;
+    --line: rgba(231, 228, 220, 0.16);
+    --up: #E15B4C;
+    --down: #3CB89A;
+    --time: #D2B56A;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; min-height: 100%; }
+  body {
+    background: var(--bg);
+    color: var(--ink);
+    font-family: "PingFang SC", "Noto Sans SC", sans-serif;
+    font-size: 15px;
+    line-height: 1.45;
+  }
+  button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; min-height: 44px; padding: 0 4px; }
+  .app { min-height: 100vh; display: grid; grid-template-rows: auto auto 1fr; }
+  header, .indices { display: flex; align-items: center; justify-content: space-between; padding: 0 28px; }
+  header { height: 64px; border-bottom: 1px solid var(--line); }
+  .brand { font-size: 16px; font-weight: 600; }
+  nav { display: flex; gap: 22px; }
+  nav button[aria-current="true"] { color: var(--ink); box-shadow: inset 0 -2px 0 var(--time); }
+  .note { color: var(--mute); font-size: 12px; }
+  .indices { height: 72px; gap: 28px; border-bottom: 1px solid var(--line); justify-content: flex-start; }
+  .index { display: flex; flex-direction: column; min-width: 140px; }
+  .index span { color: var(--mute); font-size: 12px; }
+  .index b { font-size: 20px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .up { color: var(--up); }
+  .down { color: var(--down); }
+  .board { display: grid; grid-template-columns: 300px 1fr 340px; min-height: calc(100vh - 136px); }
+  .col { padding: 22px 24px 32px; border-right: 1px solid var(--line); }
+  .col:last-child { border-right: 0; }
+  h1 { font-size: 34px; line-height: 1.25; font-weight: 650; margin: 0 0 8px; }
+  .by { color: var(--mute); font-size: 13px; margin: 0 0 22px; }
+  .stack { display: flex; flex-direction: column; }
+  .stack article { padding: 14px 0; border-top: 1px solid var(--line); }
+  .stack h2 { font-size: 18px; font-weight: 600; margin: 0 0 6px; line-height: 1.35; }
+  .wire { list-style: none; margin: 0; padding: 0; }
+  .wire li { display: grid; grid-template-columns: 52px 1fr; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--line); }
+  time { color: var(--time); font-variant-numeric: tabular-nums; font-size: 13px; padding-top: 2px; }
+  .chart { display: block; margin-top: 28px; }
+  body[data-view="stock"] .stack { display: none; }
+  svg { width: 100%; height: 180px; background: var(--panel); }
+  body[data-view="stock"] svg { height: 420px; }
+  .caption { color: var(--mute); font-size: 13px; }
+</style>
+</head>
+<body data-view="brief">
+  <div class="app">
+    <header>
+      <div class="brand">FinnewsHunter</div>
+      <nav>
+        <button type="button" data-go="brief" aria-current="true">晨报</button>
+        <button type="button" data-go="stock">个股</button>
+        <button type="button" data-go="brief">新闻流</button>
+      </nav>
+      <div class="note">示意 · 非实时行情</div>
+    </header>
+    <div class="indices">
+      <div class="index"><span>上证指数</span><b class="up">示意涨</b></div>
+      <div class="index"><span>深证成指</span><b class="up">示意涨</b></div>
+      <div class="index"><span>创业板指</span><b class="down">示意跌</b></div>
+      <div class="index"><span>关联个股</span><b>600519 茅台</b></div>
+    </div>
+    <div class="board">
+      <section class="col">
+        <p class="note">来源</p>
+        <ul class="wire">
+          <li><time>07:41</time><span>新浪财经 · 盘前被提到</span></li>
+          <li><time>07:36</time><span>第一财经 · 只谈估值</span></li>
+          <li><time>07:22</time><span>东方财富 · 复述同一条</span></li>
+          <li><time>07:05</time><span>证券时报 · 量能未确认</span></li>
+        </ul>
+      </section>
+      <section class="col">
+        <div class="stack">
+          <h1>消费龙头的晨会纪要，先被读到</h1>
+          <p class="by">600519 贵州茅台 · <span class="up">涨</span> · 示意</p>
+          <article>
+            <h2>同一条纪要，被四家源以不同句子重复</h2>
+            <p class="by">先看是不是同一件事，再决定要不要打开个股</p>
+          </article>
+          <article>
+            <h2>纪要里没有买卖指令</h2>
+            <p class="by">方向只描述涨跌，不构成建议</p>
+          </article>
+        </div>
+        <div class="chart" id="chart">
+          <svg viewBox="0 0 760 360" role="img" aria-label="示意 K 线">
+            <g fill="#E15B4C">
+              <rect x="70" y="180" width="22" height="70"/>
+              <rect x="190" y="140" width="22" height="90"/>
+              <rect x="430" y="90" width="22" height="80"/>
+              <rect x="550" y="70" width="26" height="76"/>
+            </g>
+            <g fill="#3CB89A">
+              <rect x="310" y="160" width="22" height="50"/>
+            </g>
+          </svg>
+          <p class="caption">后端未连接。图只占住个股这一栏，不代表成交价。</p>
+        </div>
+      </section>
+      <section class="col">
+        <p class="note">此刻</p>
+        <ul class="wire">
+          <li><time>07:41</time><span>新浪财经把「消费龙头」放进标题</span></li>
+          <li><time>07:36</time><span>第一财经补充：讨论的是估值区间</span></li>
+          <li><time>07:22</time><span>东方财富未提供新事实</span></li>
+          <li><time>07:05</time><span>证券时报提醒量能仍缺</span></li>
+        </ul>
+      </section>
+    </div>
+  </div>
+  <script>
+    const buttons = document.querySelectorAll("[data-go]");
+    buttons.forEach((button) => {
+      button.addEventListener("click", () => {
+        document.body.dataset.view = button.dataset.go;
+        buttons.forEach((item) => item.removeAttribute("aria-current"));
+        button.setAttribute("aria-current", "true");
+      });
+    });
+  </script>
+</body>
+</html>
