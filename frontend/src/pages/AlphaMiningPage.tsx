@@ -30,7 +30,7 @@ import {
 } from '@/components/ui/tabs';
 import {
   Zap, Code, BarChart2, Heart, Bot,
-  RefreshCw, ChevronRight, Sparkles, Brain
+  RefreshCw, ChevronRight, Brain
 } from 'lucide-react';
 import { useLanguageStore } from '@/store/useLanguageStore';
 
@@ -207,62 +207,50 @@ const AlphaMiningPage: React.FC = () => {
   }, [loadFactors]);
 
   return (
-    <div className="container mx-auto px-4 py-6 max-w-7xl">
-      {/* 页面标题 */}
-      <div className="mb-6">
-        <div className="flex items-center gap-3">
-          <div className="p-2 bg-gradient-to-br from-amber-400 to-orange-500 rounded-lg">
-            <Brain className="w-6 h-6 text-white" />
-          </div>
-          <div>
-            <h1 className="text-2xl font-bold">{t.title}</h1>
-            {t.subtitle && <p className="text-gray-600 text-sm">{t.subtitle}</p>}
-          </div>
-        </div>
-        
-        {/* 技术亮点标签 */}
-        <div className="flex flex-wrap gap-2 mt-4">
-          <TechBadge icon={<Zap className="w-3 h-3" />} label={t.techBadges.rl} />
-          <TechBadge icon={<Code className="w-3 h-3" />} label={t.techBadges.dsl} />
-          <TechBadge icon={<Heart className="w-3 h-3" />} label={t.techBadges.sentiment} />
-          <TechBadge icon={<BarChart2 className="w-3 h-3" />} label={t.techBadges.metrics} />
-          <TechBadge icon={<Bot className="w-3 h-3" />} label={t.techBadges.agent} />
-        </div>
+    <div className="mx-auto min-h-full max-w-[1360px] space-y-6 bg-[var(--fh-bg)] px-6 py-6 text-[var(--fh-text)] sm:px-8">
+      {/* Header */}
+      <div className="border-b border-[var(--fh-border)] pb-4">
+        <h1 className="font-editorial text-xl font-semibold tracking-tight text-[var(--fh-text)]">
+          {t.title}
+        </h1>
+        {t.subtitle && (
+          <p className="mt-1 text-xs text-[var(--fh-text-secondary)]">{t.subtitle}</p>
+        )}
       </div>
 
       {/* 主内容区 - Tab 切换 */}
       <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-6">
-        <TabsList className="grid grid-cols-5 w-full max-w-2xl">
-          <TabsTrigger value="overview" className="gap-1">
-            <Sparkles className="w-4 h-4" />
+        <TabsList className="grid w-full max-w-xl grid-cols-5">
+          <TabsTrigger value="overview" className="gap-1.5 text-xs">
+            <Code className="h-3.5 w-3.5" />
             {t.tabs.overview}
           </TabsTrigger>
-          <TabsTrigger value="training" className="gap-1">
-            <Zap className="w-4 h-4" />
+          <TabsTrigger value="training" className="gap-1.5 text-xs">
+            <Zap className="h-3.5 w-3.5" />
             {t.tabs.training}
           </TabsTrigger>
-          <TabsTrigger value="evaluate" className="gap-1">
-            <BarChart2 className="w-4 h-4" />
+          <TabsTrigger value="evaluate" className="gap-1.5 text-xs">
+            <BarChart2 className="h-3.5 w-3.5" />
             {t.tabs.evaluate}
           </TabsTrigger>
-          <TabsTrigger value="sentiment" className="gap-1">
-            <Heart className="w-4 h-4" />
+          <TabsTrigger value="sentiment" className="gap-1.5 text-xs">
+            <Heart className="h-3.5 w-3.5" />
             {t.tabs.sentiment}
           </TabsTrigger>
-          <TabsTrigger value="agent" className="gap-1">
-            <Bot className="w-4 h-4" />
+          <TabsTrigger value="agent" className="gap-1.5 text-xs">
+            <Bot className="h-3.5 w-3.5" />
             {t.tabs.agent}
           </TabsTrigger>
         </TabsList>
 
         {/* 概览 Tab */}
         <TabsContent value="overview" className="space-y-6">
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
             {/* DSL 操作符展示 */}
             <Card>
               <CardHeader>
                 <CardTitle className="flex items-center gap-2">
-                  <Code className="w-5 h-5 text-blue-500" />
+                  <Code className="h-4 w-4 text-[var(--fh-accent)]" />
                   {t.dsl.title}
                 </CardTitle>
                 <CardDescription>{t.dsl.desc}</CardDescription>
@@ -282,29 +270,34 @@ const AlphaMiningPage: React.FC = () => {
                 <div className="flex items-center justify-between">
                   <div>
                     <CardTitle className="flex items-center gap-2">
-                      <Sparkles className="w-5 h-5 text-amber-500" />
+                      <BarChart2 className="h-4 w-4 text-[var(--fh-accent)]" />
                       {t.factors.title}
                     </CardTitle>
                     <CardDescription>{t.factors.desc}</CardDescription>
                   </div>
-                  <Button variant="outline" size="sm" onClick={loadFactors}>
-                    <RefreshCw className={`w-4 h-4 ${isLoadingFactors ? 'animate-spin' : ''}`} />
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={loadFactors}
+                    className="h-8 border-[var(--fh-border)] bg-[var(--fh-surface)]"
+                  >
+                    <RefreshCw className={`h-3.5 w-3.5 text-[var(--fh-accent)] ${isLoadingFactors ? 'animate-spin' : ''}`} />
                   </Button>
                 </div>
               </CardHeader>
               <CardContent>
                 {isLoadingFactors ? (
-                  <div className="text-center py-8 text-gray-500">
+                  <div className="py-10 text-center text-xs text-[var(--fh-text-secondary)]">
                     {t.factors.loading}
                   </div>
                 ) : factors.length === 0 ? (
-                  <div className="text-center py-8 text-gray-500">
-                    <Sparkles className="w-10 h-10 mx-auto opacity-50 mb-2" />
-                    <p>{t.factors.empty}</p>
-                    <p className="text-sm mt-1">{t.factors.emptyHint}</p>
+                  <div className="rounded-lg border border-dashed border-[var(--fh-border)] bg-[var(--fh-surface-muted)]/40 py-12 text-center">
+                    <BarChart2 className="mx-auto mb-2 h-7 w-7 text-[var(--fh-text-secondary)]/40" />
+                    <p className="text-sm font-medium text-[var(--fh-text)]">{t.factors.empty}</p>
+                    <p className="mt-1 text-xs text-[var(--fh-text-secondary)]">{t.factors.emptyHint}</p>
                   </div>
                 ) : (
-                  <div className="space-y-2 max-h-96 overflow-y-auto">
+                  <div className="max-h-96 space-y-2 overflow-y-auto">
                     {factors.slice(0, 10).map((factor, idx) => (
                       <FactorCard
                         key={idx}
@@ -320,21 +313,26 @@ const AlphaMiningPage: React.FC = () => {
           </div>
 
           {/* 系统架构说明 */}
-          <Card className="bg-gradient-to-r from-indigo-50 to-purple-50">
+          <Card>
             <CardContent className="py-6">
-              <h3 className="font-semibold mb-4 flex items-center gap-2">
-                <Brain className="w-5 h-5 text-indigo-500" />
-                {t.arch.title}
-              </h3>
-              <div className="flex items-center justify-center gap-2 flex-wrap">
+              <div className="mb-5 flex items-center justify-between">
+                <h3 className="flex items-center gap-2 text-sm font-semibold text-[var(--fh-text)]">
+                  <Brain className="h-4 w-4 text-[var(--fh-accent)]" />
+                  {t.arch.title}
+                </h3>
+                <span className="font-mono-num text-[11px] uppercase tracking-[0.12em] text-[var(--fh-text-secondary)]">
+                  CLOSED-LOOP PIPELINE
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center justify-center gap-2.5">
                 <ArchNode label={t.arch.features} sub={t.arch.featuresDesc} />
-                <ChevronRight className="w-4 h-4 text-gray-400" />
+                <ChevronRight className="h-4 w-4 text-[var(--fh-text-secondary)]" />
                 <ArchNode label={t.arch.generator} sub={t.arch.generatorDesc} highlight />
-                <ChevronRight className="w-4 h-4 text-gray-400" />
+                <ChevronRight className="h-4 w-4 text-[var(--fh-text-secondary)]" />
                 <ArchNode label={t.arch.vm} sub={t.arch.vmDesc} />
-                <ChevronRight className="w-4 h-4 text-gray-400" />
+                <ChevronRight className="h-4 w-4 text-[var(--fh-text-secondary)]" />
                 <ArchNode label={t.arch.evaluator} sub={t.arch.evaluatorDesc} />
-                <ChevronRight className="w-4 h-4 text-gray-400" />
+                <ChevronRight className="h-4 w-4 text-[var(--fh-text-secondary)]" />
                 <ArchNode label={t.arch.rl} sub={t.arch.rlDesc} highlight />
               </div>
             </CardContent>
@@ -415,15 +413,13 @@ const AlphaMiningPage: React.FC = () => {
 // 子组件
 // ============================================================================
 
-// 技术亮点徽章
 const TechBadge: React.FC<{ icon: React.ReactNode; label: string }> = ({ icon, label }) => (
-  <Badge variant="outline" className="gap-1 px-2 py-1">
+  <span className="inline-flex items-center gap-1.5 rounded-md border border-[var(--fh-border)] bg-[var(--fh-surface)] px-2.5 py-1 text-[11px] font-medium text-[var(--fh-text-secondary)]">
     {icon}
     {label}
-  </Badge>
+  </span>
 );
 
-// 因子卡片
 interface FactorCardProps {
   factor: AlphaMiningFactor;
   rank: number;
@@ -431,30 +427,31 @@ interface FactorCardProps {
 }
 
 const FactorCard: React.FC<FactorCardProps> = ({ factor, rank, onSelect }) => {
-  const getSortinoColor = (sortino: number) => {
-    if (sortino > 1) return 'text-green-600 bg-green-50';
-    if (sortino > 0) return 'text-amber-600 bg-amber-50';
-    return 'text-red-600 bg-red-50';
-  };
+  const sortinoStyle =
+    factor.sortino > 1
+      ? { backgroundColor: 'var(--fh-up-soft)', color: 'var(--fh-up)' }
+      : factor.sortino > 0
+        ? { backgroundColor: 'var(--fh-accent-soft)', color: 'var(--fh-accent)' }
+        : { backgroundColor: 'var(--fh-down-soft)', color: 'var(--fh-down)' };
 
   return (
     <div
-      className="p-3 border rounded-lg hover:shadow-sm transition-shadow cursor-pointer"
+      className="cursor-pointer rounded-lg border border-[var(--fh-border)] bg-[var(--fh-surface-hover)]/60 p-3 transition-colors hover:border-[var(--fh-accent)]"
       onClick={onSelect}
     >
       <div className="flex items-start justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <span className="text-xs text-gray-400 font-medium">#{rank}</span>
-          <code className="text-sm font-mono truncate max-w-[200px]" title={factor.formula_str}>
+        <div className="flex items-center gap-2 min-w-0">
+          <span className="font-mono-num text-xs font-medium text-[var(--fh-text-secondary)]">#{rank}</span>
+          <code className="font-mono-num truncate text-xs font-medium text-[var(--fh-text)]" title={factor.formula_str}>
             {factor.formula_str}
           </code>
         </div>
-        <Badge className={`text-xs ${getSortinoColor(factor.sortino)}`}>
+        <Badge className="font-mono-num border-transparent text-xs" style={sortinoStyle}>
           {factor.sortino.toFixed(3)}
         </Badge>
       </div>
       {factor.discovered_at && (
-        <div className="text-xs text-gray-400 mt-1">
+        <div className="font-mono-num mt-1 text-[11px] text-[var(--fh-text-secondary)]">
           {new Date(factor.discovered_at).toLocaleString()}
         </div>
       )}
@@ -462,18 +459,22 @@ const FactorCard: React.FC<FactorCardProps> = ({ factor, rank, onSelect }) => {
   );
 };
 
-// 架构节点
 const ArchNode: React.FC<{ label: string; sub: string; highlight?: boolean }> = ({
   label,
   sub,
   highlight,
 }) => (
-  <div className={`
-    px-4 py-2 rounded-lg text-center
-    ${highlight ? 'bg-indigo-100 border-2 border-indigo-300' : 'bg-white border border-gray-200'}
-  `}>
-    <div className={`text-sm font-medium ${highlight ? 'text-indigo-700' : ''}`}>{label}</div>
-    <div className="text-xs text-gray-500">{sub}</div>
+  <div
+    className={`min-w-[132px] rounded-lg border px-4 py-2.5 text-center transition-colors ${
+      highlight
+        ? 'border-[var(--fh-accent-border)] bg-[var(--fh-accent-soft)]'
+        : 'border-[var(--fh-border)] bg-[var(--fh-surface-muted)]/60'
+    }`}
+  >
+    <div className={`font-mono-num text-xs font-semibold ${highlight ? 'text-[var(--fh-accent)]' : 'text-[var(--fh-text)]'}`}>
+      {label}
+    </div>
+    <div className="mt-0.5 text-[11px] text-[var(--fh-text-secondary)]">{sub}</div>
   </div>
 );
 

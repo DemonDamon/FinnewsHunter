@@ -114,7 +114,7 @@ const MetricsDashboard: React.FC<MetricsDashboardProps> = ({
     <div className="space-y-4">
       {/* 因子表达式 & 评级 */}
       {formula && (
-        <Card className="bg-gradient-to-r from-blue-50 to-indigo-50">
+        <Card className="border-[var(--fh-accent-border)] bg-[var(--fh-surface-muted)]/60">
           <CardContent className="py-4">
             <div className="flex items-center justify-between">
               <div>

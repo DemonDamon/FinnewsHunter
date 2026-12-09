@@ -102,11 +102,31 @@ const FEATURES = ['RET', 'VOL', 'VOLUME_CHG', 'TURNOVER', 'SENTIMENT', 'NEWS_COU
 
 // 获取类别配置（支持国际化）
 const getCategoryConfig = (t: any): Record<OperatorCategory, { label: string; color: string; bgColor: string }> => ({
-  arithmetic: { label: t.alphaMining.operators.categoryArithmetic, color: 'text-blue-600', bgColor: 'bg-blue-50 hover:bg-blue-100' },
-  unary: { label: t.alphaMining.operators.categoryUnary, color: 'text-purple-600', bgColor: 'bg-purple-50 hover:bg-purple-100' },
-  timeseries: { label: t.alphaMining.operators.categoryTimeseries, color: 'text-emerald-600', bgColor: 'bg-emerald-50 hover:bg-emerald-100' },
-  conditional: { label: t.alphaMining.operators.categoryConditional, color: 'text-amber-600', bgColor: 'bg-amber-50 hover:bg-amber-100' },
-  special: { label: t.alphaMining.operators.categorySpecial, color: 'text-rose-600', bgColor: 'bg-rose-50 hover:bg-rose-100' },
+  arithmetic: {
+    label: t.alphaMining.operators.categoryArithmetic,
+    color: 'text-sky-600 dark:text-sky-400',
+    bgColor: 'border border-sky-500/20 bg-sky-500/10 hover:bg-sky-500/15',
+  },
+  unary: {
+    label: t.alphaMining.operators.categoryUnary,
+    color: 'text-violet-600 dark:text-violet-400',
+    bgColor: 'border border-violet-500/20 bg-violet-500/10 hover:bg-violet-500/15',
+  },
+  timeseries: {
+    label: t.alphaMining.operators.categoryTimeseries,
+    color: 'text-[#26A69A]',
+    bgColor: 'border border-[#26A69A]/25 bg-[#26A69A]/10 hover:bg-[#26A69A]/15',
+  },
+  conditional: {
+    label: t.alphaMining.operators.categoryConditional,
+    color: 'text-[var(--fh-accent)]',
+    bgColor: 'border border-[var(--fh-accent-border)] bg-[var(--fh-accent-soft)] hover:opacity-90',
+  },
+  special: {
+    label: t.alphaMining.operators.categorySpecial,
+    color: 'text-[#EF5350]',
+    bgColor: 'border border-[#EF5350]/25 bg-[#EF5350]/10 hover:bg-[#EF5350]/15',
+  },
 });
 
 interface OperatorGridProps {
@@ -170,10 +190,10 @@ const OperatorGrid: React.FC<OperatorGridProps> = ({
               key={feature}
               whileHover={{ scale: 1.05 }}
               whileTap={{ scale: 0.95 }}
-              className={`px-3 py-1.5 rounded-md text-sm font-mono transition-colors ${
-                idx < 4 
-                  ? 'bg-blue-100 text-blue-700 hover:bg-blue-200' 
-                  : 'bg-emerald-100 text-emerald-700 hover:bg-emerald-200'
+              className={`font-mono-num rounded-md border px-2.5 py-1 text-xs font-medium transition-colors ${
+                idx < 4
+                  ? 'border-sky-500/20 bg-sky-500/10 text-sky-600 hover:bg-sky-500/15 dark:text-sky-400'
+                  : 'border-[var(--fh-accent-border)] bg-[var(--fh-accent-soft)] text-[var(--fh-accent)] hover:opacity-90'
               }`}
               onClick={() => onFeatureClick?.(feature)}
               title={idx < 4 ? t.alphaMining.operators.techFeature : t.alphaMining.operators.sentimentFeature}

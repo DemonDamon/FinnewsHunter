@@ -102,7 +102,7 @@ const AgentDemo: React.FC<AgentDemoProps> = ({
 
       <CardContent className="space-y-4">
         {/* 调用流程图 */}
-        <div className="flex items-center justify-center gap-2 p-4 bg-gradient-to-r from-indigo-50 to-purple-50 rounded-lg">
+        <div className="flex items-center justify-center gap-3 rounded-lg border border-[var(--fh-border)] bg-[var(--fh-surface-muted)]/70 p-4">
           <FlowNode icon={<Bot className="w-5 h-5" />} label="QuantitativeAgent" active={loading} />
           <ArrowRight className="w-4 h-4 text-gray-400" />
           <FlowNode icon={<Wrench className="w-5 h-5" />} label="AlphaMiningTool" active={loading} />
