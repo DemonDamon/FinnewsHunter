@@ -1,140 +1,111 @@
 import { useQuery } from '@tanstack/react-query'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
-import { Badge } from '@/components/ui/badge'
+import { Link, useNavigate } from 'react-router-dom'
 import { Button } from '@/components/ui/button'
-import { newsApi, taskApi } from '@/lib/api-client'
-import { TrendingUp, Newspaper, Activity, Clock } from 'lucide-react'
+import { newsApi, stockApi } from '@/lib/api-client'
 import { useState, useMemo, useEffect } from 'react'
-import { formatRelativeTime } from '@/lib/utils'
+import { formatRelativeTime, cn } from '@/lib/utils'
 import NewsDetailDrawer from '@/components/NewsDetailDrawer'
 import { useGlobalI18n, useLanguageStore } from '@/store/useLanguageStore'
-import { useCallback } from 'react'
+import type { News } from '@/types/api'
+import {
+  ArrowUpRight,
+  ArrowRight,
+  Search,
+  RefreshCw,
+  FileText,
+  TrendingUp,
+  TrendingDown,
+  Minus,
+} from 'lucide-react'
+import {
+  NEWS_SOURCES,
+  cleanNewsSnippet,
+  formatClockTime,
+  getSourceDisplayName,
+} from '@/components/news/news-utils'
 
-// 新闻源配置
-const NEWS_SOURCES = [
-  { key: 'all', nameZh: '全部来源', nameEn: 'All Sources', icon: '📰' },
-  { key: 'sina', nameZh: '新浪财经', nameEn: 'Sina Finance', icon: '🌐' },
-  { key: 'tencent', nameZh: '腾讯财经', nameEn: 'Tencent Finance', icon: '🐧' },
-  { key: 'jwview', nameZh: '金融界', nameEn: 'JRJ', icon: '💰' },
-  { key: 'eeo', nameZh: '经济观察网', nameEn: 'EEO', icon: '📊' },
-  { key: 'caijing', nameZh: '财经网', nameEn: 'Caijing', icon: '📈' },
-  { key: 'jingji21', nameZh: '21经济网', nameEn: '21Jingji', icon: '📉' },
-  { key: 'nbd', nameZh: '每日经济新闻', nameEn: 'NBD', icon: '📰' },
-  { key: 'yicai', nameZh: '第一财经', nameEn: 'Yicai', icon: '🎯' },
-  { key: '163', nameZh: '网易财经', nameEn: '163 Finance', icon: '📧' },
-  { key: 'eastmoney', nameZh: '东方财富', nameEn: 'Eastmoney', icon: '💎' },
+type Direction = 'up' | 'down' | 'flat'
+
+function QuoteSparkline({
+  points,
+  direction,
+}: {
+  points: number[]
+  direction: Direction
+}) {
+  if (points.length < 2) return null
+  const min = Math.min(...points)
+  const max = Math.max(...points)
+  const span = max - min || 1
+  const width = 340
+  const height = 76
+  const padY = 6
+
+  const coords = points.map((point, index) => {
+    const x = (index / (points.length - 1)) * width
+    const y = height - padY - ((point - min) / span) * (height - padY * 2)
+    return { x, y }
+  })
+
+  const linePath = coords
+    .map((c, i) => `${i === 0 ? 'M' : 'L'}${c.x.toFixed(1)},${c.y.toFixed(1)}`)
+    .join(' ')
+  const areaPath = `${linePath} L${width},${height} L0,${height} Z`
+  const last = coords[coords.length - 1]
+  const stroke =
+    direction === 'up'
+      ? 'var(--fh-up)'
+      : direction === 'down'
+        ? 'var(--fh-down)'
+        : 'var(--fh-accent)'
+  const gradId = `fh-spark-${direction}`
+
+  return (
+    <svg
+      viewBox={`0 0 ${width} ${height}`}
+      className="h-[76px] w-full overflow-visible"
+      role="img"
+      aria-label="Recent close sparkline"
+    >
+      <defs>
+        <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor={stroke} stopOpacity="0.16" />
+          <stop offset="100%" stopColor={stroke} stopOpacity="0.0" />
+        </linearGradient>
+      </defs>
+      <path d={areaPath} fill={`url(#${gradId})`} />
+      <path
+        d={linePath}
+        fill="none"
+        stroke={stroke}
+        strokeWidth="1.75"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <circle cx={last.x} cy={last.y} r="3" fill={stroke} />
+    </svg>
+  )
+}
+
+const BENCHMARK_WATCHLIST = [
+  { code: 'SH600519', nameZh: '贵州茅台', nameEn: 'Kweichow Moutai', sectorZh: '白酒', sectorEn: 'Consumer' },
+  { code: 'SZ300750', nameZh: '宁德时代', nameEn: 'CATL', sectorZh: '电池', sectorEn: 'Battery' },
+  { code: 'SH601318', nameZh: '中国平安', nameEn: 'Ping An', sectorZh: '保险', sectorEn: 'Insurance' },
+  { code: 'SZ000001', nameZh: '平安银行', nameEn: 'Ping An Bank', sectorZh: '银行', sectorEn: 'Banking' },
+  { code: 'SZ000858', nameZh: '五粮液', nameEn: 'Wuliangye', sectorZh: '白酒', sectorEn: 'Spirits' },
 ]
-
-// 后端可能返回的中文 source 名称到 key 的映射
-const SOURCE_NAME_TO_KEY: Record<string, string> = {
-  '全部来源': 'all',
-  '新浪财经': 'sina',
-  '腾讯财经': 'tencent',
-  '金融界': 'jwview',
-  '经济观察网': 'eeo',
-  '财经网': 'caijing',
-  '21经济网': 'jingji21',
-  '每日经济新闻': 'nbd',
-  '第一财经': 'yicai',
-  '网易财经': '163',
-  '东方财富': 'eastmoney',
-  '东方财富网': 'eastmoney', // 后端可能返回的变体
-  '同花顺财经': 'tonghuashun',
-  '证券时报': 'securities_times',
-  '证券之星': 'stockstar',
-  '中金在线': 'cnfol',
-  '澎湃新闻': 'thepaper',
-  '证券时报网': 'securities_times_online',
-  '北京商报': 'bbtnews',
-  '卡车之家': 'truckhome',
-  'sogou': 'sogou',
-}
-
-// 扩展的新闻源配置（包含后端可能返回的其他来源）
-const EXTENDED_NEWS_SOURCES: Record<string, { nameZh: string; nameEn: string; icon: string }> = {
-  tonghuashun: { nameZh: '同花顺财经', nameEn: 'Tonghuashun Finance', icon: '📊' },
-  securities_times: { nameZh: '证券时报', nameEn: 'Securities Times', icon: '📰' },
-  stockstar: { nameZh: '证券之星', nameEn: 'Stockstar', icon: '⭐' },
-  cnfol: { nameZh: '中金在线', nameEn: 'CNFOL', icon: '💼' },
-  thepaper: { nameZh: '澎湃新闻', nameEn: 'The Paper', icon: '📰' },
-  securities_times_online: { nameZh: '证券时报网', nameEn: 'Securities Times Online', icon: '📰' },
-  bbtnews: { nameZh: '北京商报', nameEn: 'Beijing Business Today', icon: '📰' },
-  truckhome: { nameZh: '卡车之家', nameEn: 'Truck Home', icon: '🚚' },
-  sogou: { nameZh: '搜狗', nameEn: 'Sogou', icon: '🔍' },
-}
 
 export default function Dashboard() {
   const t = useGlobalI18n()
   const { lang } = useLanguageStore()
+  const navigate = useNavigate()
+  const zh = lang === 'zh'
+
   const [selectedSource, setSelectedSource] = useState<string>('all')
   const [selectedNewsId, setSelectedNewsId] = useState<number | null>(null)
   const [drawerOpen, setDrawerOpen] = useState(false)
+  const [quickCode, setQuickCode] = useState('')
 
-  // 获取新闻源图标
-  const getSourceIcon = useCallback((sourceValue: string) => {
-    // 1. 先尝试直接匹配 key
-    const sourceByKey = NEWS_SOURCES.find(s => s.key === sourceValue)
-    if (sourceByKey) {
-      return sourceByKey.icon
-    }
-    
-    // 2. 尝试通过中文名称映射到 key
-    const mappedKey = SOURCE_NAME_TO_KEY[sourceValue]
-    if (mappedKey) {
-      const source = NEWS_SOURCES.find(s => s.key === mappedKey)
-      if (source) {
-        return source.icon
-      }
-      // 如果在扩展配置中
-      const extendedSource = EXTENDED_NEWS_SOURCES[mappedKey]
-      if (extendedSource) {
-        return extendedSource.icon
-      }
-    }
-    
-    // 3. 尝试在扩展配置中直接查找
-    const extendedSource = EXTENDED_NEWS_SOURCES[sourceValue]
-    if (extendedSource) {
-      return extendedSource.icon
-    }
-    
-    // 4. 默认图标
-    return '📰'
-  }, [])
-  
-  // 获取新闻源名称（支持中文 source 名称映射）
-  const getSourceName = useCallback((sourceValue: string) => {
-    // 1. 先尝试直接匹配 key
-    const sourceByKey = NEWS_SOURCES.find(s => s.key === sourceValue)
-    if (sourceByKey) {
-      return t.nav.home === '首页' ? sourceByKey.nameZh : sourceByKey.nameEn
-    }
-    
-    // 2. 尝试通过中文名称映射到 key
-    const mappedKey = SOURCE_NAME_TO_KEY[sourceValue]
-    if (mappedKey) {
-      const source = NEWS_SOURCES.find(s => s.key === mappedKey)
-      if (source) {
-        return t.nav.home === '首页' ? source.nameZh : source.nameEn
-      }
-      // 如果在扩展配置中
-      const extendedSource = EXTENDED_NEWS_SOURCES[mappedKey]
-      if (extendedSource) {
-        return t.nav.home === '首页' ? extendedSource.nameZh : extendedSource.nameEn
-      }
-    }
-    
-    // 3. 尝试在扩展配置中直接查找
-    const extendedSource = EXTENDED_NEWS_SOURCES[sourceValue]
-    if (extendedSource) {
-      return t.nav.home === '首页' ? extendedSource.nameZh : extendedSource.nameEn
-    }
-    
-    // 4. 如果都不匹配，返回原值（可能是英文或未知来源）
-    return sourceValue
-  }, [t])
-
-  // 监听自定义事件，用于从相关新闻跳转
   useEffect(() => {
     const handleNewsSelect = (e: CustomEvent<number>) => {
       setSelectedNewsId(e.detail)
@@ -146,226 +117,652 @@ export default function Dashboard() {
     }
   }, [])
 
-  const { data: newsList } = useQuery({
+  const {
+    data: newsList,
+    isLoading,
+    isError,
+    refetch,
+    isFetching,
+  } = useQuery<News[]>({
     queryKey: ['news', 'dashboard', selectedSource],
-    queryFn: () => newsApi.getLatestNews({ 
-      source: selectedSource === 'all' ? undefined : selectedSource, 
-      limit: 100
-    }),
+    queryFn: () =>
+      newsApi.getLatestNews({
+        source: selectedSource === 'all' ? undefined : selectedSource,
+        limit: 30,
+      }),
+    staleTime: 60 * 1000,
+    refetchInterval: 60 * 1000,
+    refetchIntervalInBackground: true,
+    retry: 2,
   })
 
-  const { data: taskStats } = useQuery({
-    queryKey: ['tasks', 'stats'],
-    queryFn: () => taskApi.getTaskStats(),
-    refetchInterval: 10000, // 每10秒刷新
+  const leadItem: News | null = useMemo(() => {
+    if (!newsList || newsList.length === 0) return null
+    const withTicker = newsList.find((n) => n.stock_codes && n.stock_codes.length > 0)
+    return withTicker ?? newsList[0]
+  }, [newsList])
+
+  const leadCode = leadItem?.stock_codes?.[0] ?? null
+
+  const { data: leadKline } = useQuery({
+    queryKey: ['kline', 'dashboard-lead', leadCode],
+    queryFn: () =>
+      stockApi.getKLineData(leadCode!, {
+        period: 'daily',
+        limit: 30,
+        adjust: 'qfq',
+      }),
+    enabled: Boolean(leadCode),
+    staleTime: 5 * 60 * 1000,
+    retry: 1,
   })
 
-  // 按来源统计新闻数量
-  const newsStats = useMemo(() => {
+  const leadQuote = useMemo(() => {
+    if (!leadKline || leadKline.length === 0) return null
+    const closes = leadKline
+      .map((bar) => Number(bar.close))
+      .filter((v) => Number.isFinite(v))
+    if (closes.length === 0) return null
+    const latest = leadKline[leadKline.length - 1]
+    const prev = leadKline.length > 1 ? leadKline[leadKline.length - 2] : null
+    const pct =
+      latest.change_percent != null
+        ? Number(latest.change_percent)
+        : prev && prev.close
+          ? ((latest.close - prev.close) / prev.close) * 100
+          : 0
+    const dir: Direction = pct > 0.01 ? 'up' : pct < -0.01 ? 'down' : 'flat'
+    return {
+      close: latest.close,
+      pct,
+      direction: dir,
+      points: closes,
+      high: Math.max(...closes),
+      low: Math.min(...closes),
+    }
+  }, [leadKline])
+
+  const feedStats = useMemo(() => {
+    const items = newsList ?? []
+    let positive = 0
+    let negative = 0
+    let neutral = 0
+    let pending = 0
+    const tickerCount = new Map<string, number>()
+
+    for (const item of items) {
+      if (item.sentiment_score == null) pending += 1
+      else if (item.sentiment_score > 0.1) positive += 1
+      else if (item.sentiment_score < -0.1) negative += 1
+      else neutral += 1
+
+      if (item.stock_codes) {
+        for (const code of item.stock_codes) {
+          tickerCount.set(code, (tickerCount.get(code) ?? 0) + 1)
+        }
+      }
+    }
+
+    const hotTickers = Array.from(tickerCount.entries())
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 6)
+      .map(([code, mentions]) => ({ code, mentions }))
+
+    return {
+      total: items.length,
+      analyzed: positive + negative + neutral,
+      positive,
+      negative,
+      neutral,
+      pending,
+      uniqueTickers: tickerCount.size,
+      hotTickers,
+    }
+  }, [newsList])
+
+  const wireItems = useMemo(() => {
     if (!newsList) return []
-    const stats = new Map<string, number>()
-    newsList.forEach(news => {
-      stats.set(news.source, (stats.get(news.source) || 0) + 1)
+    return newsList.filter((item) => item.id !== leadItem?.id).slice(0, 14)
+  }, [newsList, leadItem])
+
+  const todayLabel = useMemo(() => {
+    const now = new Date()
+    if (zh) {
+      return `${now.getFullYear()}年${now.getMonth() + 1}月${now.getDate()}日`
+    }
+    return now.toLocaleDateString('en-US', {
+      month: 'short',
+      day: 'numeric',
+      year: 'numeric',
     })
-    return Array.from(stats.entries()).map(([source, count]) => ({
-      source,
-      count,
-      name: getSourceName(source),
-      icon: getSourceIcon(source)
-    })).sort((a, b) => b.count - a.count)
-  }, [newsList, getSourceName, getSourceIcon])
+  }, [zh])
+
+  const handleQuickJump = (e: React.FormEvent) => {
+    e.preventDefault()
+    const raw = quickCode.trim().toUpperCase()
+    if (!raw) {
+      navigate('/stock')
+      return
+    }
+    if (/^(SH|SZ|BJ)\d{6}$/.test(raw)) {
+      navigate(`/stock/${raw}`)
+      return
+    }
+    if (/^\d{6}$/.test(raw)) {
+      const prefix = raw.startsWith('6') ? 'SH' : raw.startsWith('8') || raw.startsWith('4') ? 'BJ' : 'SZ'
+      navigate(`/stock/${prefix}${raw}`)
+      return
+    }
+    navigate('/stock')
+  }
+
+  const renderSentimentPill = (score: number | null) => {
+    if (score == null) return null
+    if (score > 0.1) {
+      return (
+        <span
+          className="font-mono-num inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium"
+          style={{ backgroundColor: 'var(--fh-up-soft)', color: 'var(--fh-up)' }}
+        >
+          <TrendingUp className="h-3 w-3" />+{score.toFixed(2)}
+        </span>
+      )
+    }
+    if (score < -0.1) {
+      return (
+        <span
+          className="font-mono-num inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium"
+          style={{ backgroundColor: 'var(--fh-down-soft)', color: 'var(--fh-down)' }}
+        >
+          <TrendingDown className="h-3 w-3" />
+          {score.toFixed(2)}
+        </span>
+      )
+    }
+    return (
+      <span className="font-mono-num inline-flex items-center gap-1 rounded bg-[var(--fh-surface-muted)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--fh-text-secondary)]">
+        <Minus className="h-3 w-3" />
+        {score.toFixed(2)}
+      </span>
+    )
+  }
 
   return (
-    <div className="p-6 space-y-6">
-      <div className="flex items-center justify-between">
+    <div className="mx-auto max-w-[1360px] px-6 py-6 sm:px-8">
+      {/* Compact Header & Real Status Summary */}
+      <div className="mb-5 flex flex-wrap items-center justify-between gap-4 border-b border-[var(--fh-border)] pb-4">
         <div>
-          <h1 className="text-3xl font-bold tracking-tight">{t.dashboard.title}</h1>
-          <p className="text-muted-foreground">
-            {t.dashboard.subtitle}
-          </p>
+          <div className="flex flex-wrap items-baseline gap-3">
+            <h1 className="font-editorial text-xl font-semibold text-[var(--fh-text)]">
+              {zh ? '今日市场情报' : 'Market Briefing'}
+            </h1>
+            <span className="font-mono-num text-xs text-[var(--fh-text-secondary)]">
+              {todayLabel}
+            </span>
+          </div>
+          {!isLoading && feedStats.total > 0 && (
+            <div className="mt-1 flex flex-wrap items-center gap-3 text-xs text-[var(--fh-text-secondary)]">
+              <span>
+                {zh ? '当前收录' : 'Loaded'}{' '}
+                <strong className="font-mono-num font-semibold text-[var(--fh-text)]">
+                  {feedStats.total}
+                </strong>{' '}
+                {zh ? '条快讯' : 'briefs'}
+              </span>
+              {feedStats.uniqueTickers > 0 && (
+                <>
+                  <span className="text-[var(--fh-border-strong)]">·</span>
+                  <span>
+                    {zh ? '涉及' : 'Covering'}{' '}
+                    <strong className="font-mono-num font-semibold text-[var(--fh-text)]">
+                      {feedStats.uniqueTickers}
+                    </strong>{' '}
+                    {zh ? '只 A 股标的' : 'A-share tickers'}
+                  </span>
+                </>
+              )}
+              {feedStats.positive > 0 && (
+                <>
+                  <span className="text-[var(--fh-border-strong)]">·</span>
+                  <span className="font-mono-num font-medium" style={{ color: 'var(--fh-up)' }}>
+                    {zh ? '利好' : 'Bull'} {feedStats.positive}
+                  </span>
+                </>
+              )}
+              {feedStats.negative > 0 && (
+                <>
+                  <span className="text-[var(--fh-border-strong)]">·</span>
+                  <span className="font-mono-num font-medium" style={{ color: 'var(--fh-down)' }}>
+                    {zh ? '利空' : 'Bear'} {feedStats.negative}
+                  </span>
+                </>
+              )}
+            </div>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => refetch()}
+            disabled={isFetching}
+            className="h-8 shrink-0 whitespace-nowrap rounded-md border-[var(--fh-border)] bg-[var(--fh-surface)] px-3 text-xs font-medium text-[var(--fh-text)] hover:bg-[var(--fh-surface-hover)]"
+          >
+            <RefreshCw className={cn('mr-1.5 h-3.5 w-3.5', isFetching && 'animate-spin')} />
+            {zh ? '刷新' : 'Refresh'}
+          </Button>
+          <Link
+            to="/news"
+            className="inline-flex h-8 shrink-0 whitespace-nowrap items-center gap-1.5 rounded-md bg-[var(--fh-ink-panel)] px-3.5 text-xs font-medium text-[var(--fh-ink-panel-text)] transition-opacity hover:opacity-90"
+          >
+            <span>{zh ? '进入新闻流' : 'Open Wire'}</span>
+            <ArrowRight className="h-3.5 w-3.5" />
+          </Link>
         </div>
       </div>
 
-      {/* 统计卡片 */}
-      <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
-        <Card>
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium">
-              {t.dashboard.totalNews}
-            </CardTitle>
-            <Newspaper className="h-4 w-4 text-muted-foreground" />
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-bold">{taskStats?.total_news_saved || 0}</div>
-            <p className="text-xs text-muted-foreground">
-              {t.dashboard.savedToDb}
-            </p>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium">
-              {t.dashboard.totalTasks}
-            </CardTitle>
-            <Activity className="h-4 w-4 text-muted-foreground" />
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-bold">{taskStats?.total || 0}</div>
-            <p className="text-xs text-muted-foreground">
-              {t.dashboard.recentCompleted} {taskStats?.recent_completed || 0} {t.dashboard.units}
-            </p>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium">
-              {t.dashboard.crawlRate}
-            </CardTitle>
-            <TrendingUp className="h-4 w-4 text-muted-foreground" />
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-bold">
-              {taskStats && taskStats.total > 0
-                ? (((taskStats.by_status?.completed || 0) / taskStats.total) * 100).toFixed(1)
-                : '0.0'}%
-            </div>
-            <p className="text-xs text-muted-foreground">
-              {taskStats?.by_status?.completed || 0} / {taskStats?.total || 0}
-            </p>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium">
-              {t.dashboard.liveMonitor}
-            </CardTitle>
-            <Clock className="h-4 w-4 text-muted-foreground" />
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-bold text-green-600">{t.dashboard.running}</div>
-            <p className="text-xs text-muted-foreground">
-              {t.dashboard.autoInterval}
-            </p>
-          </CardContent>
-        </Card>
-      </div>
-
-      {/* 来源统计 */}
-      {newsStats.length > 0 && (
-        <Card>
-          <CardHeader>
-            <CardTitle>{t.dashboard.newsStats}</CardTitle>
-            <CardDescription>{t.dashboard.newsStatsDesc}</CardDescription>
-          </CardHeader>
-          <CardContent>
-            <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-3">
-              {newsStats.map(stat => (
-                <Card key={stat.source} className="p-4 hover:shadow-md transition-shadow">
-                  <div className="flex flex-col items-center gap-2">
-                    <span className="text-3xl">{stat.icon}</span>
-                    <span className="text-sm font-medium text-center">{stat.name}</span>
-                    <span className="text-2xl font-bold text-blue-600">{stat.count}</span>
-                  </div>
-                </Card>
-              ))}
-            </div>
-          </CardContent>
-        </Card>
-      )}
-
-      {/* 来源筛选 */}
-      <Card>
-        <CardHeader>
-          <CardTitle>{t.dashboard.latestNews}</CardTitle>
-          <CardDescription>{t.dashboard.latestNewsDesc}</CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          {/* 筛选器 */}
-          <div className="flex flex-wrap gap-2 p-3 bg-slate-50 rounded-lg">
-            {NEWS_SOURCES.map(source => (
-              <Button
-                key={source.key}
-                variant={selectedSource === source.key ? 'default' : 'outline'}
-                size="sm"
-                onClick={() => setSelectedSource(source.key)}
-                className="text-xs"
+      {/* Main Content */}
+      {isLoading ? (
+        <div className="fh-panel flex h-72 flex-col items-center justify-center gap-2.5">
+          <RefreshCw className="h-4 w-4 animate-spin text-[var(--fh-text-secondary)]" />
+          <p className="text-xs text-[var(--fh-text-secondary)]">
+            {zh ? '正在加载实时财经快讯...' : 'Loading live financial wire...'}
+          </p>
+        </div>
+      ) : isError ? (
+        <div className="fh-panel flex flex-col items-center justify-center px-6 py-16 text-center">
+          <FileText className="mb-3 h-7 w-7 text-[var(--fh-text-secondary)]/50" />
+          <p className="text-sm font-medium text-[var(--fh-text)]">
+            {zh ? '无法连接后端数据服务' : 'Unable to reach backend feed'}
+          </p>
+          <Button onClick={() => refetch()} variant="outline" size="sm" className="mt-4">
+            <RefreshCw className="mr-1.5 h-3.5 w-3.5" />
+            {zh ? '重试' : 'Retry'}
+          </Button>
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+          {/* Left 8 Columns: Lead Story + Wire */}
+          <div className="space-y-5 lg:col-span-8">
+            {/* Lead Story */}
+            {leadItem && (
+              <article
+                onClick={() => {
+                  setSelectedNewsId(leadItem.id)
+                  setDrawerOpen(true)
+                }}
+                className="fh-panel group cursor-pointer p-5 transition-colors hover:border-[var(--fh-border-strong)] sm:p-6"
               >
-                <span className="mr-1">{source.icon}</span>
-                {getSourceName(source.key)}
-                {source.key !== 'all' && newsStats.find(s => s.source === source.key) && (
-                  <Badge variant="secondary" className="ml-2">
-                    {newsStats.find(s => s.source === source.key)?.count}
-                  </Badge>
-                )}
-              </Button>
-            ))}
-          </div>
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--fh-text-secondary)]">
+                  <div className="flex items-center gap-2">
+                    <span className="font-medium text-[var(--fh-text)]">
+                      {getSourceDisplayName(leadItem.source, zh)}
+                    </span>
+                    <span>·</span>
+                    <span className="font-mono-num">
+                      {formatRelativeTime(leadItem.publish_time || leadItem.created_at, t.time)}
+                    </span>
+                  </div>
+                  {renderSentimentPill(leadItem.sentiment_score)}
+                </div>
 
-          {/* 新闻列表 */}
-          {newsList && newsList.length > 0 ? (
-            <div className="space-y-3 max-h-[600px] overflow-y-auto">
-              {newsList.slice(0, 20).map((news) => (
-                <div 
-                  key={news.id} 
-                  className="flex items-start gap-4 p-4 hover:bg-gray-50 rounded-lg transition-colors border border-gray-100 cursor-pointer"
-                  onClick={() => {
-                    setSelectedNewsId(news.id)
-                    setDrawerOpen(true)
-                  }}
-                >
-                  <div className="flex-1">
-                    <h3 className="font-medium leading-tight">{news.title}</h3>
-                    <p className="text-sm text-gray-600 mt-1 line-clamp-2">
-                      {news.content}
-                    </p>
-                    <div className="flex items-center gap-4 mt-2 text-xs text-gray-500">
-                      <span className="flex items-center gap-1">
-                        <span>{getSourceIcon(news.source)}</span>
-                        <span>{getSourceName(news.source)}</span>
-                      </span>
-                      <span>⏰ {formatRelativeTime(news.publish_time || news.created_at, t.time)}</span>
-                      {news.stock_codes && news.stock_codes.length > 0 && (
-                        <span className="flex items-center gap-1">
-                          📈 
-                          {news.stock_codes.slice(0, 3).map(code => (
-                            <Badge key={code} variant="outline" className="text-xs">
-                              {code}
-                            </Badge>
-                          ))}
-                          {news.stock_codes.length > 3 && (
-                            <span className="text-xs text-gray-400">
-                              +{news.stock_codes.length - 3}
-                            </span>
-                          )}
+                <h2 className="font-editorial mt-2.5 text-lg font-semibold leading-snug text-[var(--fh-text)] transition-colors group-hover:text-[var(--fh-accent)] sm:text-xl">
+                  {leadItem.title}
+                </h2>
+
+                <p className="mt-2 line-clamp-2 text-[13.5px] leading-relaxed text-[var(--fh-text-secondary)]">
+                  {cleanNewsSnippet(leadItem.content)}
+                </p>
+
+                {/* Live 30D Quote Strip (when real quote exists) */}
+                {leadCode && leadQuote ? (
+                  <div className="mt-4 grid grid-cols-1 items-end gap-4 border-t border-[var(--fh-border)] pt-4 sm:grid-cols-12">
+                    <div className="sm:col-span-5">
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            navigate(`/stock/${leadCode}`)
+                          }}
+                          className="font-mono-num inline-flex items-center gap-1 rounded border border-[var(--fh-border)] bg-[var(--fh-surface-muted)] px-2 py-0.5 text-xs font-semibold text-[var(--fh-text)] transition-colors hover:border-[var(--fh-accent)] hover:text-[var(--fh-accent)]"
+                        >
+                          <span>{leadCode}</span>
+                          <ArrowUpRight className="h-3 w-3" />
+                        </button>
+                        <span className="text-[11px] text-[var(--fh-text-secondary)]">
+                          {zh ? '近30日走势' : '30D Trend'}
                         </span>
-                      )}
+                      </div>
+
+                      <div className="mt-2 flex items-baseline gap-2.5">
+                        <span className="font-mono-num text-2xl font-semibold text-[var(--fh-text)]">
+                          ¥{leadQuote.close.toFixed(2)}
+                        </span>
+                        <span
+                          className="font-mono-num rounded px-1.5 py-0.5 text-xs font-semibold"
+                          style={{
+                            color:
+                              leadQuote.direction === 'up'
+                                ? 'var(--fh-up)'
+                                : leadQuote.direction === 'down'
+                                  ? 'var(--fh-down)'
+                                  : 'var(--fh-text-secondary)',
+                            backgroundColor:
+                              leadQuote.direction === 'up'
+                                ? 'var(--fh-up-soft)'
+                                : leadQuote.direction === 'down'
+                                  ? 'var(--fh-down-soft)'
+                                  : 'var(--fh-surface-muted)',
+                          }}
+                        >
+                          {leadQuote.pct >= 0 ? '+' : ''}
+                          {leadQuote.pct.toFixed(2)}%
+                        </span>
+                      </div>
+
+                      <div className="font-mono-num mt-1.5 flex items-center gap-3 text-[11px] text-[var(--fh-text-secondary)]">
+                        <span>H {leadQuote.high.toFixed(2)}</span>
+                        <span>L {leadQuote.low.toFixed(2)}</span>
+                      </div>
+                    </div>
+
+                    <div className="sm:col-span-7">
+                      <QuoteSparkline
+                        points={leadQuote.points}
+                        direction={leadQuote.direction}
+                      />
                     </div>
                   </div>
-                </div>
-              ))}
-            </div>
-          ) : (
-            <div className="text-center py-8 text-gray-500">
-              {selectedSource === 'all' ? t.dashboard.noNews : t.dashboard.noNewsFrom}
-            </div>
-          )}
-        </CardContent>
-      </Card>
+                ) : leadItem.stock_codes && leadItem.stock_codes.length > 0 ? (
+                  <div className="mt-4 flex flex-wrap items-center gap-1.5 border-t border-[var(--fh-border)] pt-3">
+                    {leadItem.stock_codes.slice(0, 6).map((code) => (
+                      <button
+                        key={code}
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          navigate(`/stock/${code}`)
+                        }}
+                        className="font-mono-num inline-flex items-center gap-0.5 rounded border border-[var(--fh-border)] bg-[var(--fh-surface-muted)] px-2 py-0.5 text-[11px] font-medium text-[var(--fh-text)] hover:border-[var(--fh-accent)] hover:text-[var(--fh-accent)]"
+                      >
+                        {code}
+                        <ArrowUpRight className="h-3 w-3 opacity-60" />
+                      </button>
+                    ))}
+                  </div>
+                ) : null}
+              </article>
+            )}
 
-      {/* 新闻详情抽屉 */}
+            {/* Live Financial Wire */}
+            <section className="fh-panel overflow-hidden">
+              <div className="border-b border-[var(--fh-border)] px-5 py-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <h2 className="text-sm font-semibold text-[var(--fh-text)]">
+                      {zh ? '最新电报' : 'Latest Wire'}
+                    </h2>
+                    <span className="font-mono-num text-xs text-[var(--fh-text-secondary)]">
+                      ({wireItems.length})
+                    </span>
+                  </div>
+                  <Link
+                    to="/news"
+                    className="text-xs font-medium text-[var(--fh-accent)] hover:underline"
+                  >
+                    {zh ? '全部电报 →' : 'View all →'}
+                  </Link>
+                </div>
+
+                {/* Source Pills */}
+                <div className="mt-3 flex flex-wrap gap-1.5">
+                  {NEWS_SOURCES.map((source) => {
+                    const active = selectedSource === source.key
+                    return (
+                      <button
+                        key={source.key}
+                        type="button"
+                        onClick={() => setSelectedSource(source.key)}
+                        className={cn(
+                          'rounded px-2 py-0.5 text-xs font-medium transition-colors',
+                          active
+                            ? 'bg-[var(--fh-ink-panel)] text-[var(--fh-ink-panel-text)]'
+                            : 'bg-[var(--fh-surface-muted)] text-[var(--fh-text-secondary)] hover:text-[var(--fh-text)]'
+                        )}
+                      >
+                        {zh ? source.nameZh : source.nameEn}
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
+
+              {wireItems.length > 0 ? (
+                <div className="divide-y divide-[var(--fh-border)]">
+                  {wireItems.map((news) => {
+                    const dotColor =
+                      news.sentiment_score != null && news.sentiment_score > 0.1
+                        ? 'var(--fh-up)'
+                        : news.sentiment_score != null && news.sentiment_score < -0.1
+                          ? 'var(--fh-down)'
+                          : 'var(--fh-border-strong)'
+
+                    return (
+                      <div
+                        key={news.id}
+                        onClick={() => {
+                          setSelectedNewsId(news.id)
+                          setDrawerOpen(true)
+                        }}
+                        className="group flex cursor-pointer items-start gap-3.5 px-5 py-3 transition-colors hover:bg-[var(--fh-surface-hover)]"
+                      >
+                        <span className="font-mono-num w-11 shrink-0 pt-0.5 text-xs text-[var(--fh-text-secondary)]">
+                          {formatClockTime(news.publish_time || news.created_at)}
+                        </span>
+
+                        <span
+                          className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full"
+                          style={{ backgroundColor: dotColor }}
+                        />
+
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-start justify-between gap-2">
+                            <h3 className="line-clamp-1 text-[13.5px] font-medium text-[var(--fh-text)] transition-colors group-hover:text-[var(--fh-accent)]">
+                              {news.title}
+                            </h3>
+                            {renderSentimentPill(news.sentiment_score)}
+                          </div>
+
+                          <div className="mt-1 flex flex-wrap items-center gap-2 text-[11.5px] text-[var(--fh-text-secondary)]">
+                            <span>{getSourceDisplayName(news.source, zh)}</span>
+                            {news.stock_codes &&
+                              news.stock_codes.slice(0, 3).map((code) => (
+                                <button
+                                  key={code}
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation()
+                                    navigate(`/stock/${code}`)
+                                  }}
+                                  className="font-mono-num rounded bg-[var(--fh-surface-muted)] px-1.5 py-0.5 text-[10.5px] font-medium text-[var(--fh-text)] hover:text-[var(--fh-accent)]"
+                                >
+                                  {code}
+                                </button>
+                              ))}
+                          </div>
+                        </div>
+                      </div>
+                    )
+                  })}
+                </div>
+              ) : (
+                <div className="px-5 py-12 text-center text-xs text-[var(--fh-text-secondary)]">
+                  {zh ? '该数据源暂无更多快讯' : 'No more items from this source'}
+                </div>
+              )}
+            </section>
+          </div>
+
+          {/* Right 4 Columns: Utility Search + Mentions + Core Benchmarks */}
+          <div className="space-y-5 lg:col-span-4">
+            {/* Quick Equity Lookup */}
+            <section className="fh-panel p-4">
+              <h3 className="text-xs font-semibold text-[var(--fh-text)]">
+                {zh ? '个股快速跳转' : 'Quick Equity Lookup'}
+              </h3>
+              <form onSubmit={handleQuickJump} className="mt-2.5 flex gap-2">
+                <div className="relative flex-1">
+                  <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--fh-text-secondary)]" />
+                  <input
+                    type="text"
+                    value={quickCode}
+                    onChange={(e) => setQuickCode(e.target.value)}
+                    placeholder={zh ? '输入代码，如 600519' : 'Ticker, e.g. 600519'}
+                    className="font-mono-num h-8 w-full rounded-md border border-[var(--fh-border)] bg-[var(--fh-surface-muted)] pl-8 pr-3 text-xs text-[var(--fh-text)] placeholder:font-sans placeholder:text-[var(--fh-text-secondary)] focus:border-[var(--fh-accent)] focus:bg-[var(--fh-surface)] focus:outline-none"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  className="h-8 shrink-0 rounded-md bg-[var(--fh-ink-panel)] px-3 text-xs font-medium text-[var(--fh-ink-panel-text)] transition-opacity hover:opacity-90"
+                >
+                  {zh ? '查看' : 'Go'}
+                </button>
+              </form>
+            </section>
+
+            {/* Sentiment Breakdown — ONLY rendered when there are analyzed items */}
+            {feedStats.analyzed > 0 && (
+              <section className="fh-panel p-4">
+                <div className="flex items-center justify-between text-xs">
+                  <h3 className="font-semibold text-[var(--fh-text)]">
+                    {zh ? '已研判情绪分布' : 'Analyzed Sentiment'}
+                  </h3>
+                  <span className="font-mono-num text-[var(--fh-text-secondary)]">
+                    {feedStats.analyzed}/{feedStats.total}
+                  </span>
+                </div>
+                <div className="mt-3 flex h-1.5 overflow-hidden rounded-full bg-[var(--fh-surface-muted)]">
+                  {feedStats.positive > 0 && (
+                    <div
+                      style={{
+                        width: `${(feedStats.positive / feedStats.analyzed) * 100}%`,
+                        backgroundColor: 'var(--fh-up)',
+                      }}
+                    />
+                  )}
+                  {feedStats.negative > 0 && (
+                    <div
+                      style={{
+                        width: `${(feedStats.negative / feedStats.analyzed) * 100}%`,
+                        backgroundColor: 'var(--fh-down)',
+                      }}
+                    />
+                  )}
+                  {feedStats.neutral > 0 && (
+                    <div
+                      style={{
+                        width: `${(feedStats.neutral / feedStats.analyzed) * 100}%`,
+                        backgroundColor: 'var(--fh-flat)',
+                      }}
+                    />
+                  )}
+                </div>
+                <div className="font-mono-num mt-2.5 flex items-center justify-between text-xs">
+                  <span style={{ color: 'var(--fh-up)' }}>
+                    {zh ? '利好' : 'Bull'} {feedStats.positive}
+                  </span>
+                  <span className="text-[var(--fh-text-secondary)]">
+                    {zh ? '中性' : 'Flat'} {feedStats.neutral}
+                  </span>
+                  <span style={{ color: 'var(--fh-down)' }}>
+                    {zh ? '利空' : 'Bear'} {feedStats.negative}
+                  </span>
+                </div>
+              </section>
+            )}
+
+            {/* Recently Mentioned Tickers */}
+            {feedStats.hotTickers.length > 0 && (
+              <section className="fh-panel overflow-hidden">
+                <div className="flex items-center justify-between border-b border-[var(--fh-border)] px-4 py-3">
+                  <h3 className="text-xs font-semibold text-[var(--fh-text)]">
+                    {zh ? '新闻提及标的' : 'Mentioned Tickers'}
+                  </h3>
+                  <Link
+                    to="/news"
+                    className="text-[11px] text-[var(--fh-text-secondary)] hover:text-[var(--fh-accent)]"
+                  >
+                    {zh ? '筛选' : 'Filter'}
+                  </Link>
+                </div>
+                <div className="divide-y divide-[var(--fh-border)]">
+                  {feedStats.hotTickers.map(({ code, mentions }) => (
+                    <button
+                      key={code}
+                      type="button"
+                      onClick={() => navigate(`/stock/${code}`)}
+                      className="group flex w-full items-center justify-between px-4 py-2.5 text-left transition-colors hover:bg-[var(--fh-surface-hover)]"
+                    >
+                      <span className="font-mono-num text-xs font-semibold text-[var(--fh-text)] group-hover:text-[var(--fh-accent)]">
+                        {code}
+                      </span>
+                      <span className="flex items-center gap-1.5 text-[11px] text-[var(--fh-text-secondary)]">
+                        <span className="font-mono-num">
+                          {mentions} {zh ? '条' : 'mentions'}
+                        </span>
+                        <ArrowUpRight className="h-3.5 w-3.5 opacity-50 group-hover:text-[var(--fh-accent)] group-hover:opacity-100" />
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </section>
+            )}
+
+            {/* Benchmark Watchlist */}
+            <section className="fh-panel overflow-hidden">
+              <div className="flex items-center justify-between border-b border-[var(--fh-border)] px-4 py-3">
+                <h3 className="text-xs font-semibold text-[var(--fh-text)]">
+                  {zh ? '常用标的' : 'Watchlist'}
+                </h3>
+                <Link
+                  to="/stock"
+                  className="text-[11px] text-[var(--fh-text-secondary)] hover:text-[var(--fh-accent)]"
+                >
+                  {zh ? '搜索' : 'Search'}
+                </Link>
+              </div>
+              <div className="divide-y divide-[var(--fh-border)]">
+                {BENCHMARK_WATCHLIST.map((item) => (
+                  <button
+                    key={item.code}
+                    type="button"
+                    onClick={() => navigate(`/stock/${item.code}`)}
+                    className="group flex w-full items-center justify-between px-4 py-2.5 text-left transition-colors hover:bg-[var(--fh-surface-hover)]"
+                  >
+                    <div className="min-w-0">
+                      <div className="text-xs font-medium text-[var(--fh-text)] group-hover:text-[var(--fh-accent)]">
+                        {zh ? item.nameZh : item.nameEn}
+                      </div>
+                      <div className="font-mono-num text-[11px] text-[var(--fh-text-secondary)]">
+                        {item.code} · {zh ? item.sectorZh : item.sectorEn}
+                      </div>
+                    </div>
+                    <ArrowUpRight className="h-3.5 w-3.5 shrink-0 text-[var(--fh-text-secondary)] opacity-50 group-hover:text-[var(--fh-accent)] group-hover:opacity-100" />
+                  </button>
+                ))}
+              </div>
+            </section>
+          </div>
+        </div>
+      )}
+
       <NewsDetailDrawer
         newsId={selectedNewsId}
         open={drawerOpen}
-        onOpenChange={(open) => {
-          setDrawerOpen(open)
-          if (!open) {
-            // 延迟清除newsId，避免关闭动画时闪烁
-            setTimeout(() => setSelectedNewsId(null), 300)
-          }
-        }}
+        onOpenChange={setDrawerOpen}
       />
     </div>
   )
