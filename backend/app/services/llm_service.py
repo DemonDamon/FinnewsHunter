@@ -7,7 +7,7 @@ from agenticx import LiteLLMProvider, LLMResponse
 from agenticx.llms.bailian_provider import BailianProvider
 
 from ..core.config import settings
-from ..core.runtime_settings import ensure_loaded
+from ..core.runtime_settings import ensure_loaded, get_custom_provider
 
 logger = logging.getLogger(__name__)
 
@@ -79,7 +79,16 @@ class LLMService:
             self.base_url = settings.ANTHROPIC_BASE_URL
         else:
             self.base_url = None
-        
+
+        # 自定义供应商（设置中心新增的 OpenAI 兼容厂商）：按注册表补齐 Key 与 Base URL，
+        # 显式传入的 api_key / base_url 仍优先。
+        custom_provider = get_custom_provider(self.provider_name)
+        if custom_provider:
+            if not self.api_key:
+                self.api_key = custom_provider.get("api_key")
+            if not self.base_url:
+                self.base_url = custom_provider.get("base_url") or None
+
         # 创建 LLM 提供者
         self.llm_provider = self._create_provider()
     

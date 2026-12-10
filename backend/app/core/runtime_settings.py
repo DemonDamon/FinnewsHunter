@@ -176,6 +176,97 @@ PROVIDER_SPECS: List[Dict[str, str]] = [
 
 DEFAULT_ANTHROPIC_MODELS = "claude-sonnet-4-20250514,claude-3-7-sonnet-20250219"
 
+BUILTIN_PROVIDER_IDS = {spec["value"] for spec in PROVIDER_SPECS}
+
+# Provider templates mirror the enterprise admin-console catalog
+# (PROVIDER_TEMPLATES), mapped onto this app's built-in provider ids
+# (dashscope -> bailian, moonshot -> kimi). ``id`` is the provider id that
+# creation will use; templates whose id is already present are hidden by the UI.
+PROVIDER_TEMPLATES: List[Dict[str, Any]] = [
+    {
+        "id": "openai",
+        "label": "OpenAI",
+        "label_en": "OpenAI",
+        "base_url": "https://api.openai.com/v1",
+        "route": "third-party",
+        "popular_models": ["gpt-4o-mini", "gpt-4o"],
+    },
+    {
+        "id": "anthropic",
+        "label": "Anthropic",
+        "label_en": "Anthropic",
+        "base_url": "https://api.anthropic.com/v1",
+        "route": "third-party",
+        "popular_models": ["claude-3-5-sonnet"],
+    },
+    {
+        "id": "deepseek",
+        "label": "DeepSeek",
+        "label_en": "DeepSeek",
+        "base_url": "https://api.deepseek.com/v1",
+        "route": "third-party",
+        "popular_models": ["deepseek-chat", "deepseek-reasoner"],
+    },
+    {
+        "id": "kimi",
+        "label": "月之暗面 (Moonshot)",
+        "label_en": "Moonshot",
+        "base_url": "https://api.moonshot.cn/v1",
+        "route": "third-party",
+        "popular_models": ["moonshot-v1-8k", "moonshot-v1-32k"],
+    },
+    {
+        "id": "zhipu",
+        "label": "智谱开放平台",
+        "label_en": "Zhipu",
+        "base_url": "https://open.bigmodel.cn/api/paas/v4",
+        "route": "third-party",
+        "popular_models": ["glm-4-plus"],
+    },
+    {
+        "id": "bailian",
+        "label": "阿里云百炼",
+        "label_en": "Bailian (Alibaba)",
+        "base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+        "route": "third-party",
+        "popular_models": ["qwen-max", "qwen-plus"],
+    },
+    {
+        "id": "minimax",
+        "label": "MiniMax",
+        "label_en": "MiniMax",
+        "base_url": "https://api.minimax.chat/v1",
+        "route": "third-party",
+        "popular_models": ["abab6.5-chat"],
+    },
+    {
+        "id": "qianfan",
+        "label": "百度千帆",
+        "label_en": "Qianfan",
+        "base_url": "https://qianfan.baidubce.com/v2",
+        "route": "third-party",
+        "popular_models": ["ernie-4.0-turbo-8k"],
+    },
+    {
+        "id": "volcengine",
+        "label": "火山引擎方舟",
+        "label_en": "Volcengine Ark",
+        "base_url": "https://ark.cn-beijing.volces.com/api/v3",
+        "route": "third-party",
+        "popular_models": ["doubao-pro-32k"],
+    },
+    {
+        "id": "ollama",
+        "label": "Ollama (本地)",
+        "label_en": "Ollama (Local)",
+        "base_url": "http://127.0.0.1:11434/v1",
+        "route": "local",
+        "popular_models": ["llama3.1:8b"],
+    },
+]
+
+_PROVIDER_ROUTES = {"local", "private-cloud", "third-party"}
+
 _runtime_state: Dict[str, Any] = {}
 _loaded = False
 
@@ -305,6 +396,160 @@ def get_provider_secret(spec: Dict[str, str]) -> Optional[str]:
     return val
 
 
+def normalize_provider_id(raw: str) -> str:
+    """Normalize a provider id the same way the enterprise console does."""
+    import re as _re
+
+    return _re.sub(r"[^a-z0-9_-]", "-", (raw or "").strip().lower()).strip("-")
+
+
+def _validate_provider_id(provider_id: str) -> None:
+    import re as _re
+
+    if not provider_id or _re.fullmatch(r"[a-z0-9][a-z0-9_-]*", provider_id) is None:
+        raise ValueError(
+            "厂商 ID 须为英文小写字母/数字/连字符/下划线（例如 minimax、ollama-local），勿填中文或符号"
+        )
+
+
+def _custom_records(state: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
+    """Return stored custom-provider records keyed by provider id."""
+    providers = state.get("providers") or {}
+    return {
+        pid: record
+        for pid, record in providers.items()
+        if isinstance(record, dict)
+        and pid not in BUILTIN_PROVIDER_IDS
+        and record.get("custom", True) is not False
+        and ("base_url" in record or "label" in record)
+        and pid
+    }
+
+
+def get_custom_provider(provider_id: str) -> Optional[Dict[str, Any]]:
+    """Resolve a custom (non-built-in) provider record for runtime use."""
+    if not provider_id or provider_id in BUILTIN_PROVIDER_IDS:
+        return None
+    state = ensure_loaded()
+    record = _custom_records(state).get(provider_id)
+    if not record:
+        return None
+    return {
+        "value": provider_id,
+        "label": record.get("label") or provider_id,
+        "label_en": record.get("label_en") or record.get("label") or provider_id,
+        "base_url": (record.get("base_url") or "").strip(),
+        "api_key": (record.get("api_key") or "").strip() or None,
+        "models": [str(m).strip() for m in record.get("models") or [] if str(m).strip()],
+        "enabled": record.get("enabled", True) is not False,
+        "route": record.get("route") or "third-party",
+    }
+
+
+def create_custom_provider(payload: Dict[str, Any]) -> Dict[str, Any]:
+    """Create a custom OpenAI-compatible provider and persist it.
+
+    Mirrors the enterprise ``createProvider`` contract: normalized slug id,
+    http(s) base URL required, duplicate ids rejected.
+    """
+    state = copy.deepcopy(ensure_loaded())
+    raw_id = str(payload.get("id") or "").strip()
+    raw_label = str(
+        payload.get("display_name") or payload.get("displayName") or payload.get("label") or ""
+    ).strip()
+    provider_id = normalize_provider_id(raw_id)
+    display_name_override = ""
+    try:
+        _validate_provider_id(provider_id)
+    except ValueError:
+        # Users often type the Chinese display name into the ID field (and the
+        # slug into the display-name field). Derive the slug from the display
+        # name and keep the original text as the display label.
+        fallback_id = normalize_provider_id(raw_label)
+        _validate_provider_id(fallback_id)  # raises with guidance if still invalid
+        provider_id = fallback_id
+        display_name_override = raw_id
+    if provider_id in BUILTIN_PROVIDER_IDS:
+        raise ValueError("内置厂商已存在，不能重复创建")
+    providers_state = state.setdefault("providers", {})
+    if provider_id in _custom_records(state):
+        raise ValueError("provider already exists")
+
+    base_url = str(payload.get("base_url") or payload.get("baseUrl") or "").strip()
+    if not (base_url.startswith("http://") or base_url.startswith("https://")):
+        raise ValueError("baseUrl must start with http(s)://")
+
+    label = display_name_override or raw_label or provider_id
+    label_en = str(payload.get("label_en") or payload.get("labelEn") or "").strip() or label
+    route = str(payload.get("route") or "third-party").strip()
+    if route not in _PROVIDER_ROUTES:
+        route = "third-party"
+    models_raw = payload.get("models") or []
+    models = [str(m).strip() for m in models_raw if str(m).strip()] if isinstance(models_raw, list) else []
+    api_key = payload.get("api_key") or payload.get("apiKey") or ""
+
+    record = {
+        "label": label,
+        "label_en": label_en,
+        "base_url": base_url,
+        "api_key": str(api_key).strip(),
+        "models": models,
+        "enabled": payload.get("enabled", True) is not False,
+        "route": route,
+        "custom": True,
+    }
+    providers_state[provider_id] = record
+
+    global _runtime_state
+    _runtime_state = state
+    _write_disk(state)
+    resolved = get_custom_provider(provider_id) or {}
+    return {
+        "value": provider_id,
+        "label": label,
+        "label_en": label_en,
+        "custom": True,
+        "enabled": record["enabled"],
+        "route": route,
+        "base_url": base_url,
+        "default_base_url": base_url,
+        "has_api_key": bool(record["api_key"]),
+        "api_key_masked": mask_secret(record["api_key"] or None),
+        "models": resolved.get("models", models),
+    }
+
+
+def delete_custom_provider(provider_id: str) -> None:
+    """Delete a custom provider; built-in providers cannot be deleted."""
+    if provider_id in BUILTIN_PROVIDER_IDS:
+        raise ValueError("内置厂商不可删除")
+    state = copy.deepcopy(ensure_loaded())
+    providers_state = state.setdefault("providers", {})
+    if provider_id not in _custom_records(state):
+        raise ValueError("provider not found")
+    del providers_state[provider_id]
+
+    # If the deleted provider was the global default, fall back to the first
+    # built-in provider that has a key (or bailian as the historical default).
+    inference = state.setdefault("inference", {})
+    if inference.get("default_provider") == provider_id:
+        fallback_provider, fallback_model = "bailian", "qwen-plus"
+        for spec in PROVIDER_SPECS:
+            secret = get_provider_secret(spec)
+            if secret:
+                fallback_provider = spec["value"]
+                models = get_provider_models_list(spec)
+                fallback_model = models[0] if models else fallback_provider
+                break
+        inference["default_provider"] = fallback_provider
+        inference["default_model"] = fallback_model
+
+    global _runtime_state
+    _runtime_state = state
+    _write_disk(state)
+    _apply_to_live_settings(state)
+
+
 def get_full_settings_view() -> Dict[str, Any]:
     """Build the full sanitized settings payload for the Settings Center UI."""
     state = ensure_loaded()
@@ -323,6 +568,27 @@ def get_full_settings_view() -> Dict[str, Any]:
                 "base_url": base_url,
                 "default_base_url": spec["default_base_url"],
                 "models": get_provider_models_list(spec),
+                "custom": False,
+                "enabled": True,
+                "route": "local" if spec["value"] == "ollama" else "third-party",
+            }
+        )
+
+    for pid, record in _custom_records(state).items():
+        resolved = get_custom_provider(pid) or {}
+        providers_view.append(
+            {
+                "value": pid,
+                "label": record.get("label") or pid,
+                "label_en": record.get("label_en") or record.get("label") or pid,
+                "has_api_key": bool((record.get("api_key") or "").strip()),
+                "api_key_masked": mask_secret((record.get("api_key") or "").strip() or None),
+                "base_url": (record.get("base_url") or "").strip(),
+                "default_base_url": (record.get("base_url") or "").strip(),
+                "models": resolved.get("models", []),
+                "custom": True,
+                "enabled": record.get("enabled", True) is not False,
+                "route": record.get("route") or "third-party",
             }
         )
 
@@ -364,6 +630,7 @@ def get_full_settings_view() -> Dict[str, Any]:
             "timeout": settings.LLM_TIMEOUT,
         },
         "providers": providers_view,
+        "provider_templates": copy.deepcopy(PROVIDER_TEMPLATES),
         "agents": agents_view,
         "debate": debate_view,
         "search": {
@@ -414,6 +681,11 @@ def update_runtime_settings(patch: Dict[str, Any]) -> Dict[str, Any]:
                 target["base_url"] = str(ov["base_url"]).strip()
             if "models" in ov and isinstance(ov["models"], list):
                 target["models"] = [str(m).strip() for m in ov["models"] if str(m).strip()]
+            for text_field in ("label", "label_en", "route"):
+                if text_field in ov and ov[text_field] is not None:
+                    target[text_field] = str(ov[text_field]).strip()
+            if "enabled" in ov and ov["enabled"] is not None:
+                target["enabled"] = bool(ov["enabled"])
 
     if isinstance(patch.get("agents"), dict):
         agents_state = state.setdefault("agents", {})

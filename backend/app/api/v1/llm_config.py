@@ -10,13 +10,16 @@ from typing import Any, Dict, List, Optional
 from urllib.parse import urlparse
 
 import httpx
-from fastapi import APIRouter
+from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
 from ...core.config import settings
 from ...core.runtime_settings import (
     PROVIDER_SPECS,
+    create_custom_provider,
+    delete_custom_provider,
     ensure_loaded,
+    get_custom_provider,
     get_full_settings_view,
     get_provider_models_list,
     get_provider_secret,
@@ -112,6 +115,29 @@ async def get_llm_config():
                 )
             )
 
+        # Custom (user-added) OpenAI-compatible providers.
+        for provider_view in get_full_settings_view()["providers"]:
+            if not provider_view.get("custom"):
+                continue
+            if provider_view.get("enabled") is False:
+                continue
+            models_list = provider_view.get("models") or []
+            if not models_list:
+                continue
+            short_label = str(provider_view.get("label") or provider_view["value"]).split("（")[0]
+            providers.append(
+                ProviderInfo(
+                    value=provider_view["value"],
+                    label=provider_view["label"],
+                    icon="●",
+                    models=[
+                        ModelInfo(value=m, label=m, description=f"{short_label} 模型")
+                        for m in models_list
+                    ],
+                    has_api_key=bool(provider_view.get("has_api_key")),
+                )
+            )
+
         return LLMConfigResponse(
             default_provider=settings.LLM_PROVIDER,
             default_model=settings.LLM_MODEL,
@@ -136,6 +162,101 @@ async def get_global_settings() -> Dict[str, Any]:
 async def put_global_settings(payload: Dict[str, Any]) -> Dict[str, Any]:
     """保存并实时生效全局设置"""
     return update_runtime_settings(payload)
+
+
+def _resolve_upstream(
+    provider_id: Optional[str],
+    api_key: Optional[str],
+    base_url: Optional[str],
+):
+    """Resolve (base_url, api_key, is_anthropic) for a built-in, custom, or ad-hoc upstream."""
+    ensure_loaded()
+    unmasked = api_key if (api_key and "••••" not in api_key) else None
+
+    spec = next((s for s in PROVIDER_SPECS if s["value"] == provider_id), None)
+    if spec:
+        resolved_key = unmasked or get_provider_secret(spec)
+        resolved_url = (
+            (base_url or "").strip()
+            or getattr(settings, spec["base_url_attr"], None)
+            or spec["default_base_url"]
+        )
+        return resolved_url.rstrip("/"), resolved_key, provider_id == "anthropic"
+
+    custom = get_custom_provider(provider_id) if provider_id else None
+    if custom:
+        resolved_key = unmasked or custom.get("api_key")
+        resolved_url = (base_url or "").strip() or custom.get("base_url") or ""
+        return resolved_url.rstrip("/"), resolved_key, False
+
+    return (base_url or "").strip().rstrip("/"), unmasked, False
+
+
+def _upstream_headers(api_key: Optional[str], is_anthropic: bool) -> Dict[str, str]:
+    if is_anthropic and api_key:
+        return {"x-api-key": api_key, "anthropic-version": "2023-06-01"}
+    if api_key:
+        return {"Authorization": f"Bearer {api_key}"}
+    return {}
+
+
+@router.post("/providers")
+async def create_provider(payload: Dict[str, Any]) -> Dict[str, Any]:
+    """Create a custom OpenAI-compatible provider (enterprise-style add flow)."""
+    try:
+        create_custom_provider(payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return get_full_settings_view()
+
+
+@router.delete("/providers/{provider_id}")
+async def remove_provider(provider_id: str) -> Dict[str, Any]:
+    """Delete a custom provider. Built-in providers cannot be deleted."""
+    try:
+        delete_custom_provider(provider_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return get_full_settings_view()
+
+
+class FetchModelsRequest(BaseModel):
+    """拉取上游模型列表请求"""
+    provider: Optional[str] = Field(default=None, description="厂商标识（内置或自定义）")
+    api_key: Optional[str] = Field(default=None, description="临时测试密钥（可选）")
+    base_url: Optional[str] = Field(default=None, description="临时测试地址（可选）")
+
+
+@router.post("/providers/fetch-models")
+async def fetch_upstream_model_list(req: FetchModelsRequest) -> Dict[str, Any]:
+    """GET {baseUrl}/models on the upstream and return available model ids."""
+    base_url, api_key, is_anthropic = _resolve_upstream(req.provider, req.api_key, req.base_url)
+    if not base_url:
+        raise HTTPException(status_code=400, detail="缺少可探测的 Base URL")
+    probe_url = f"{base_url}/models" if not base_url.endswith("/models") else base_url
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            resp = await client.get(probe_url, headers=_upstream_headers(api_key, is_anthropic))
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"请求上游失败: {type(exc).__name__}") from exc
+    if resp.status_code >= 400:
+        raise HTTPException(status_code=400, detail=f"上游返回 HTTP {resp.status_code}")
+    try:
+        payload = resp.json()
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail="上游未返回 JSON 模型列表") from exc
+
+    model_ids: List[str] = []
+    entries = payload.get("data") or payload.get("models") or []
+    if isinstance(entries, list):
+        for entry in entries:
+            if isinstance(entry, dict):
+                mid = entry.get("id") or entry.get("name")
+                if mid:
+                    model_ids.append(str(mid))
+            elif isinstance(entry, str) and entry.strip():
+                model_ids.append(entry.strip())
+    return {"models": model_ids}
 
 
 @router.post("/test-provider", response_model=ProviderTestResponse)
@@ -164,26 +285,12 @@ async def test_provider_connection(req: ProviderTestRequest) -> ProviderTestResp
             ms = int((time.perf_counter() - started) * 1000)
             return ProviderTestResponse(ok=False, latency_ms=ms, message=f"连接失败: {type(exc).__name__}")
 
-    spec = next((s for s in PROVIDER_SPECS if s["value"] == req.provider), None)
-    if not spec:
+    base_url, key, is_anthropic = _resolve_upstream(req.provider, req.api_key, req.base_url)
+    if not base_url:
         return ProviderTestResponse(ok=False, latency_ms=0, message=f"未知厂商: {req.provider}")
 
-    key = req.api_key if (req.api_key and "••••" not in req.api_key) else get_provider_secret(spec)
-    base_url = (
-        (req.base_url or "").strip()
-        or getattr(settings, spec["base_url_attr"], None)
-        or spec["default_base_url"]
-    ).rstrip("/")
-
-    if not key:
-        return ProviderTestResponse(ok=False, latency_ms=0, message="请先填写 API Key")
-
     probe_url = f"{base_url}/models" if not base_url.endswith("/models") else base_url
-    headers = (
-        {"x-api-key": key, "anthropic-version": "2023-06-01"}
-        if req.provider == "anthropic"
-        else {"Authorization": f"Bearer {key}"}
-    )
+    headers = _upstream_headers(key, is_anthropic)
 
     try:
         async with httpx.AsyncClient(timeout=8.0) as client:
