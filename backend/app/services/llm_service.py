@@ -7,6 +7,7 @@ from agenticx import LiteLLMProvider, LLMResponse
 from agenticx.llms.bailian_provider import BailianProvider
 
 from ..core.config import settings
+from ..core.runtime_settings import ensure_loaded
 
 logger = logging.getLogger(__name__)
 
@@ -37,6 +38,7 @@ class LLMService:
             api_key: API密钥
             base_url: 自定义 API 端点（用于第三方转发）
         """
+        ensure_loaded()
         self.provider_name = provider or settings.LLM_PROVIDER
         self.model = model or settings.LLM_MODEL
         self.temperature = temperature or settings.LLM_TEMPERATURE

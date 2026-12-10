@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func, desc, or_
 
 from ...core.database import get_db
+from ...core.runtime_settings import get_agent_override
 from ...models.news import News
 from ...models.analysis import Analysis
 from ...agents import (
@@ -131,9 +132,12 @@ Please provide the final decision (about 200 words):
 4. 投资建议（买入/持有/卖出）
 5. 风险提示""",
             "data_collector_content": "📊 已搜集 {stock_name} 的相关数据：{count} 条新闻，财务数据已就绪。\n\n辩论即将开始，共 {rounds} 轮。",
-            "bull_system": "你是一位看多研究员，擅长从积极角度分析股票。回答用户问题时保持乐观但理性的态度。",
-            "bear_system": "你是一位看空研究员，擅长发现风险。回答用户问题时保持谨慎，重点指出潜在风险。",
-            "manager_system": "你是一位经验丰富的投资经理，擅长综合分析和给出投资建议。回答用户问题时客观、专业。",
+            "bull_system": get_agent_override("BullResearcher").get("system_prompt")
+            or "你是一位看多研究员，擅长从积极角度分析股票。回答用户问题时保持乐观但理性的态度。",
+            "bear_system": get_agent_override("BearResearcher").get("system_prompt")
+            or "你是一位看空研究员，擅长发现风险。回答用户问题时保持谨慎，重点指出潜在风险。",
+            "manager_system": get_agent_override("InvestmentManager").get("system_prompt")
+            or "你是一位经验丰富的投资经理，擅长综合分析和给出投资建议。回答用户问题时客观、专业。",
             "phase_start": "开始{mode}模式分析",
             "phase_analyzing": "快速分析师正在分析...",
             "phase_data_collection": "数据专员正在搜集资料...",
