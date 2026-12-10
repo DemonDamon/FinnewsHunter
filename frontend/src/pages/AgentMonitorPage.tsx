@@ -107,6 +107,7 @@ export default function AgentMonitorPage() {
   const {
     data: metrics,
     isLoading: metricsLoading,
+    isError: metricsError,
     refetch: refetchMetrics,
   } = useQuery({
     queryKey: ['agent', 'metrics'],
@@ -118,6 +119,7 @@ export default function AgentMonitorPage() {
   const {
     data: logs,
     isLoading: logsLoading,
+    isError: logsError,
     refetch: refetchLogs,
   } = useQuery({
     queryKey: ['agent', 'logs', selectedAgent],
@@ -223,6 +225,27 @@ export default function AgentMonitorPage() {
         <div className="fh-panel flex h-24 items-center justify-center gap-2 text-xs text-[var(--fh-text-secondary)]">
           <RefreshCw className="h-4 w-4 animate-spin text-[var(--fh-accent)]" />
           <span>{zh ? '正在读取智能体遥测数据...' : 'Loading telemetry...'}</span>
+        </div>
+      ) : metricsError ? (
+        <div className="fh-panel flex flex-wrap items-center justify-between gap-4 px-6 py-5">
+          <div>
+            <div className="text-sm font-semibold text-[var(--fh-text)]">
+              {zh ? '无法连接智能体遥测服务' : 'Telemetry service unreachable'}
+            </div>
+            <p className="mt-1 text-xs text-[var(--fh-text-secondary)]">
+              {zh
+                ? '后端服务可能未启动（默认端口 8000）。请先启动后端，再点击重试——没有执行记录不等于引擎故障。'
+                : 'The backend (port 8000) may not be running. Start it and retry — no executions is not an engine failure.'}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={handleRefresh}
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[var(--fh-ink-panel)] px-4 text-xs font-medium text-[var(--fh-ink-panel-text)] transition-opacity hover:opacity-90"
+          >
+            <RefreshCw className="h-3.5 w-3.5" />
+            <span>{zh ? '重试连接' : 'Retry'}</span>
+          </button>
         </div>
       ) : totalExec === 0 ? (
         <div className="fh-panel flex flex-wrap items-center justify-between gap-4 px-6 py-5">
@@ -535,13 +558,52 @@ export default function AgentMonitorPage() {
                 <div className="flex flex-col items-center justify-center py-20 text-center">
                   <Activity className="mb-3 h-10 w-10 text-[var(--fh-text-secondary)]/35" />
                   <p className="text-sm font-medium text-[var(--fh-text)]">
-                    {zh ? '暂无智能体执行日志' : 'No execution logs yet'}
+                    {logsError
+                      ? zh
+                        ? '执行日志读取失败'
+                        : 'Failed to load execution logs'
+                      : zh
+                      ? '暂无智能体执行日志'
+                      : 'No execution logs yet'}
                   </p>
                   <p className="mt-1 max-w-sm text-xs text-[var(--fh-text-secondary)]">
-                    {zh
-                      ? '在个股详情页发起多空辩论或新闻情感分析后，各角色的调用轨迹将实时显示在这里。'
-                      : 'Logs will stream here once agents run debates or news analysis.'}
+                    {logsError
+                      ? zh
+                        ? '遥测接口暂不可达，请确认后端已启动（端口 8000）后重试。'
+                        : 'Telemetry API is unreachable. Ensure the backend is running (port 8000) and retry.'
+                      : zh
+                      ? '在个股详情页发起多空辩论或在新闻流触发 AI 研判后，各角色调用轨迹将实时显示在这里。执行日志保存在后端内存中，重启后端后会清空。'
+                      : 'Start a debate on a stock page or run AI analysis from the news feed to stream traces here. Logs are kept in backend memory and reset on restart.'}
                   </p>
+                  <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+                    {logsError ? (
+                      <button
+                        type="button"
+                        onClick={handleRefresh}
+                        className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[var(--fh-ink-panel)] px-3.5 text-xs font-medium text-[var(--fh-ink-panel-text)] transition-opacity hover:opacity-90"
+                      >
+                        <RefreshCw className="h-3.5 w-3.5" />
+                        <span>{zh ? '重试' : 'Retry'}</span>
+                      </button>
+                    ) : (
+                      <>
+                        <Link
+                          to="/stock/SH600519"
+                          className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[var(--fh-ink-panel)] px-3.5 text-xs font-medium text-[var(--fh-ink-panel-text)] transition-opacity hover:opacity-90"
+                        >
+                          <Swords className="h-3.5 w-3.5 text-[var(--fh-accent)]" />
+                          <span>{zh ? '去发起多空辩论' : 'Start a debate'}</span>
+                        </Link>
+                        <Link
+                          to="/news"
+                          className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--fh-border)] bg-[var(--fh-surface)] px-3.5 text-xs font-medium text-[var(--fh-text)] transition-colors hover:border-[var(--fh-border-strong)] hover:bg-[var(--fh-surface-hover)]"
+                        >
+                          <MessageSquare className="h-3.5 w-3.5 text-[var(--fh-text-secondary)]" />
+                          <span>{zh ? '去新闻流触发研判' : 'Analyze news'}</span>
+                        </Link>
+                      </>
+                    )}
+                  </div>
                 </div>
               )}
             </div>
