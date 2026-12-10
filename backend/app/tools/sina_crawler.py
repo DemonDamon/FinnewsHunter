@@ -20,7 +20,11 @@ class SinaCrawlerTool(BaseCrawler):
     """
     
     # 新浪财经最新滚动新闻页面（2024年后的新URL）
-    BASE_URL = "https://finance.sina.com.cn/roll/c/56592.shtml"  # 暂不支持翻页，只爬首页
+    # 服务端一次返回全部文章（#listcontent），官方 rollnews2025.js 仅在浏览器端
+    # 按每页 40 条切片分页（?page=N 不改变服务端返回内容），因此本爬虫在
+    # 抓取完整列表后按相同页大小切片，start_page/end_page 才具有真实语义。
+    BASE_URL = "https://finance.sina.com.cn/roll/c/56592.shtml"
+    PAGE_SIZE = 40
     SOURCE_NAME = "sina"
     
     def __init__(self):
@@ -32,68 +36,68 @@ class SinaCrawlerTool(BaseCrawler):
     
     def crawl(self, start_page: int = 1, end_page: int = 1) -> List[NewsItem]:
         """
-        爬取新浪财经新闻
-        
+        爬取新浪财经新闻（真实分页）
+
         Args:
-            start_page: 起始页码
-            end_page: 结束页码
-            
+            start_page: 起始页码（从 1 开始，每页 40 条）
+            end_page: 结束页码（超出总页数时自动截断）
+
         Returns:
-            新闻列表
+            新闻列表（按列表页顺序、按 URL 去重）
         """
-        news_list = []
-        
-        for page in range(start_page, end_page + 1):
-            try:
-                page_news = self._crawl_page(page)
-                news_list.extend(page_news)
-                logger.info(f"Crawled page {page}, got {len(page_news)} news items")
-            except Exception as e:
-                logger.error(f"Failed to crawl page {page}: {e}")
-                continue
-        
-        return news_list
-    
-    def _crawl_page(self, page: int) -> List[NewsItem]:
-        """
-        爬取单页新闻列表
-        
-        Args:
-            page: 页码（目前只支持首页，忽略此参数）
-            
-        Returns:
-            新闻列表
-        """
-        url = self.BASE_URL  # 新URL不支持翻页，只爬首页
-        logger.info(f"Fetching page: {url}")
-        response = self._fetch_page(url)
-        
-        # 设置正确的编码
+        start_page = max(1, start_page)
+        end_page = max(start_page, end_page)
+
+        all_links = self._fetch_all_links()
+        if not all_links:
+            return []
+
+        total_pages = (len(all_links) + self.PAGE_SIZE - 1) // self.PAGE_SIZE
+        end_page = min(end_page, total_pages)
+        selected = all_links[(start_page - 1) * self.PAGE_SIZE : end_page * self.PAGE_SIZE]
+        logger.info(
+            "Sina list contains %d articles (%d pages); crawling pages %d-%d (%d articles)",
+            len(all_links), total_pages, start_page, end_page, len(selected),
+        )
+        return self._crawl_details(selected)
+
+    def _fetch_all_links(self) -> List[str]:
+        """抓取列表页一次并提取按顺序去重后的全部文章链接。"""
+        logger.info(f"Fetching Sina roll list: {self.BASE_URL}")
+        response = self._fetch_page(self.BASE_URL)
         response.encoding = 'utf-8'
         soup = self._parse_html(response.text)
-        
-        # 查找新闻链接（改进选择器，更精确地找到新闻链接）
-        news_links = []
-        for link in soup.find_all('a', href=True):
-            href = link.get('href', '')
-            # 匹配新浪财经股票相关新闻URL
-            if 'finance.sina.com.cn' in href and ('/stock/' in href or '/roll/' in href):
-                # 确保是完整的URL
-                if href.startswith('http'):
-                    news_links.append(href)
-                elif href.startswith('//'):
-                    news_links.append('http:' + href)
-        
-        # 去重
-        news_links = list(set(news_links))
-        logger.info(f"Found {len(news_links)} news links on page {page}")
-        
-        # 爬取每条新闻详情（限制每页最多50条，避免超时）
-        news_list = []
-        max_news_per_page = 50 if page == 1 else 30  # 第一页爬取更多，其他页少一些
-        for idx, news_url in enumerate(news_links[:max_news_per_page], 1):
+
+        # 官方列表在 #listcontent 中（隐藏 ul 由 rollnews2025.js 切片渲染）；
+        # 找不到时回退到全页链接扫描，保持对旧版页面的兼容。
+        container = soup.find(id='listcontent') or soup
+
+        news_links: List[str] = []
+        seen = set()
+        for link in container.find_all('a', href=True):
+            href = (link.get('href') or '').strip().split('#')[0]
+            if href.startswith('//'):
+                href = 'http:' + href
+            elif href.startswith('/'):
+                href = 'https://finance.sina.com.cn' + href
+            if 'finance.sina.com.cn' not in href:
+                continue
+            if '/stock/' not in href and '/roll/' not in href:
+                continue
+            if href in seen:
+                continue
+            seen.add(href)
+            news_links.append(href)
+
+        logger.info(f"Found {len(news_links)} unique news links on Sina roll list")
+        return news_links
+
+    def _crawl_details(self, news_urls: List[str]) -> List[NewsItem]:
+        """按给定顺序抓取文章详情页，单篇失败不影响其余文章。"""
+        news_list: List[NewsItem] = []
+        for idx, news_url in enumerate(news_urls, 1):
             try:
-                logger.debug(f"Crawling news {idx}/{min(len(news_links), max_news_per_page)}: {news_url}")
+                logger.debug(f"Crawling news {idx}/{len(news_urls)}: {news_url}")
                 news_item = self._crawl_news_detail(news_url)
                 if news_item:
                     news_list.append(news_item)
@@ -101,7 +105,22 @@ class SinaCrawlerTool(BaseCrawler):
             except Exception as e:
                 logger.warning(f"Failed to crawl news detail {news_url}: {e}")
                 continue
-        
+        return news_list
+
+    def _crawl_page(self, page: int) -> List[NewsItem]:
+        """
+        爬取单页新闻列表（兼容入口，等价于 crawl(page, page)）
+
+        Args:
+            page: 页码（从 1 开始，每页 40 条）
+
+        Returns:
+            新闻列表
+        """
+        page = max(1, page)
+        all_links = self._fetch_all_links()
+        selected = all_links[(page - 1) * self.PAGE_SIZE : page * self.PAGE_SIZE]
+        news_list = self._crawl_details(selected)
         logger.info(f"Successfully crawled {len(news_list)} news items from page {page}")
         return news_list
     
