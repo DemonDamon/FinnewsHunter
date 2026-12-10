@@ -52,11 +52,21 @@ FinnewsHunter 不再局限于传统的文本分类，而是部署多智能体战
 - (可选) OpenAI API Key 或本地 LLM
 - Node.js 18+ (前端开发)
 
-### 1. 安装 AgenticX
+### 方式 A：Docker Compose 全栈部署（推荐）
 
 ```bash
-cd /Users/damon/myWork/AgenticX
-pip install -e .
+cp backend/env.example backend/.env   # 填入至少一个 LLM API Key
+docker compose -f deploy/docker-compose.yml up -d --build
+# 前端：http://localhost:3000   后端 API 文档：http://localhost:8000/docs
+```
+
+### 方式 B：本地开发
+
+#### 1. 安装 AgenticX
+
+```bash
+pip install "agenticx[mcp]==0.6.5"
+# 或本地检出后安装：pip install -e /path/to/AgenticX
 ```
 
 ### 2. 安装后端依赖

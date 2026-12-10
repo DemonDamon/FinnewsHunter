@@ -52,11 +52,21 @@ The system adopts a layered architecture design:
 - (Optional) OpenAI API Key or local LLM
 - Node.js 18+ (for frontend development)
 
-### 1. Install AgenticX
+### Option A: Docker Compose (full stack, recommended)
 
 ```bash
-cd /Users/damon/myWork/AgenticX
-pip install -e .
+cp backend/env.example backend/.env   # fill in at least one LLM API key
+docker compose -f deploy/docker-compose.yml up -d --build
+# Frontend: http://localhost:3000   Backend API docs: http://localhost:8000/docs
+```
+
+### Option B: Local development
+
+#### 1. Install AgenticX
+
+```bash
+pip install "agenticx[mcp]==0.6.5"
+# Or from a local AgenticX checkout: pip install -e /path/to/AgenticX
 ```
 
 ### 2. Install Backend Dependencies
