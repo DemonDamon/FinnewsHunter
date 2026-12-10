@@ -9,6 +9,7 @@ import { stockApi, agentApi, knowledgeGraphApi, SSEDebateEvent } from '@/lib/api
 import { formatRelativeTime } from '@/lib/utils'
 import NewsDetailDrawer from '@/components/NewsDetailDrawer'
 import { useGlobalI18n, useLanguageStore } from '@/store/useLanguageStore'
+import { useSettingsStore } from '@/store/useSettingsStore'
 import DebateChatRoom, { ChatMessage, ChatRole } from '@/components/DebateChatRoom'
 import DebateHistorySidebar from '@/components/DebateHistorySidebar'
 import { useDebateStore, DebateSession } from '@/store/useDebateStore'
@@ -108,17 +109,23 @@ export default function StockAnalysisPage() {
   const { code } = useParams<{ code: string }>()
   const navigate = useNavigate()
   const queryClient = useQueryClient()
+  const globalDebateDefaults = useSettingsStore((s) => s.debate)
+  const globalQuantDefaults = useSettingsStore((s) => s.quant)
   const [debateResult, setDebateResult] = useState<DebateResponse | null>(null)
   const [klinePeriod, setKlinePeriod] = useState<KLinePeriod>('daily')
-  const [klineAdjust, setKlineAdjust] = useState<KLineAdjust>('qfq')  // 默认前复权，与国内主流软件一致
+  const [klineAdjust, setKlineAdjust] = useState<KLineAdjust>(
+    globalQuantDefaults.kline_adjust === 'none' ? '' : globalQuantDefaults.kline_adjust
+  )
   const [crawlTask, setCrawlTask] = useState<CrawlTaskState>({ status: 'idle' })
   const [selectedNewsId, setSelectedNewsId] = useState<number | null>(null)
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [newsDisplayCount, setNewsDisplayCount] = useState(12) // 默认显示12条
   const [newsExpanded, setNewsExpanded] = useState(true) // 新闻是否展开
-  const [debateMode, setDebateMode] = useState<string>('parallel') // 辩论模式
+  const [debateMode, setDebateMode] = useState<string>(globalDebateDefaults.default_mode) // 辩论模式
   const [showModelSelector, setShowModelSelector] = useState(false) // 模型选择器显示状态
-  const [showKnowledgeGraph, setShowKnowledgeGraph] = useState(true) // 是否展示知识图谱
+  const [showKnowledgeGraph, setShowKnowledgeGraph] = useState(
+    globalDebateDefaults.show_knowledge_graph
+  ) // 是否展示知识图谱
   
   // 流式辩论状态
   const [isStreaming, setIsStreaming] = useState(false)

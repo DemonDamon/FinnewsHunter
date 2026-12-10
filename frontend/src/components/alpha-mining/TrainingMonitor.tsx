@@ -20,6 +20,7 @@ import {
   TrendingUp, Zap, CheckCircle2, AlertCircle 
 } from 'lucide-react';
 import { useGlobalI18n } from '@/store/useLanguageStore';
+import { useSettingsStore } from '@/store/useSettingsStore';
 
 interface TrainingMetrics {
   step: number;
@@ -49,8 +50,9 @@ const TrainingMonitor: React.FC<TrainingMonitorProps> = ({
   const [currentMetrics, setCurrentMetrics] = useState<TrainingMetrics | null>(null);
   const [history, setHistory] = useState<TrainingMetrics[]>([]);
   const [error, setError] = useState<string | null>(null);
-  const [numSteps, setNumSteps] = useState(100);
-  const [useSentiment, setUseSentiment] = useState(true);
+  const quantDefaults = useSettingsStore((s) => s.quant);
+  const [numSteps, setNumSteps] = useState(quantDefaults.default_num_steps);
+  const [useSentiment, setUseSentiment] = useState(quantDefaults.default_use_sentiment);
   
   const eventSourceRef = useRef<EventSource | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);

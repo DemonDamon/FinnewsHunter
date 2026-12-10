@@ -247,8 +247,112 @@ export interface LLMConfigResponse {
   providers: ProviderInfo[]
 }
 
+export interface GlobalProviderSetting {
+  value: string
+  label: string
+  label_en: string
+  has_api_key: boolean
+  api_key_masked: string
+  base_url: string
+  default_base_url: string
+  models: string[]
+}
+
+export interface AgentProfileSetting {
+  enabled: boolean
+  provider: string
+  model: string
+  temperature: number
+  system_prompt: string
+}
+
+export interface DebateGlobalSettings {
+  default_mode: 'parallel' | 'realtime_debate' | 'quick_analysis'
+  max_rounds: number
+  max_time: number
+  manager_can_interrupt: boolean
+  require_data_collection: boolean
+  auto_save_history: boolean
+  show_knowledge_graph: boolean
+}
+
+export interface CrawlGlobalSettings {
+  enabled_sources: string[]
+  auto_refresh_seconds: number
+  default_page_size: number
+  strip_ad_prefix: boolean
+  crawler_timeout: number
+  crawler_max_retries: number
+  crawler_delay: number
+  cache_ttl: number
+}
+
+export interface QuantGlobalSettings {
+  default_num_steps: number
+  default_batch_size: number
+  default_max_len: number
+  default_use_sentiment: boolean
+  default_benchmark_code: string
+  kline_adjust: 'qfq' | 'hfq' | 'none'
+}
+
+export interface GlobalSettingsResponse {
+  inference: {
+    default_provider: string
+    default_model: string
+    temperature: number
+    max_tokens: number
+    timeout: number
+  }
+  providers: GlobalProviderSetting[]
+  agents: Record<string, AgentProfileSetting>
+  debate: DebateGlobalSettings
+  search: {
+    bochaai_has_key: boolean
+    bochaai_api_key_masked: string
+    bochaai_endpoint: string
+  }
+  crawl: CrawlGlobalSettings
+  quant: QuantGlobalSettings
+  embedding: {
+    provider: string
+    model: string
+    batch_size: number
+    timeout: number
+    base_url: string
+  }
+  infra: {
+    app_mode: string
+    debug: boolean
+    postgres: string
+    redis: string
+    neo4j: string
+    milvus: string
+  }
+}
+
+export interface ProviderTestResult {
+  ok: boolean
+  latency_ms: number
+  message: string
+}
+
+export interface InfraProbeItem {
+  ok: boolean
+  latency_ms: number
+  detail: string
+}
+
+export interface InfraHealthResponse {
+  backend: InfraProbeItem
+  postgres: InfraProbeItem
+  redis: InfraProbeItem
+  neo4j: InfraProbeItem
+  milvus: InfraProbeItem
+}
+
 /**
- * LLM 配置相关 API
+ * LLM 与全局配置相关 API
  */
 export const llmApi = {
   /**
@@ -256,6 +360,42 @@ export const llmApi = {
    */
   getConfig: async (): Promise<LLMConfigResponse> => {
     const response = await apiClient.get<LLMConfigResponse>('/llm/config')
+    return response.data
+  },
+
+  /**
+   * 获取全局统一设置
+   */
+  getSettings: async (): Promise<GlobalSettingsResponse> => {
+    const response = await apiClient.get<GlobalSettingsResponse>('/llm/settings')
+    return response.data
+  },
+
+  /**
+   * 保存并实时生效全局设置
+   */
+  updateSettings: async (patch: Record<string, unknown>): Promise<GlobalSettingsResponse> => {
+    const response = await apiClient.put<GlobalSettingsResponse>('/llm/settings', patch)
+    return response.data
+  },
+
+  /**
+   * 测试指定厂商或 BochaAI 搜索连通性
+   */
+  testProvider: async (params: {
+    provider: string
+    api_key?: string
+    base_url?: string
+  }): Promise<ProviderTestResult> => {
+    const response = await apiClient.post<ProviderTestResult>('/llm/test-provider', params)
+    return response.data
+  },
+
+  /**
+   * 探测本地/远程基础设施健康状态
+   */
+  getInfraHealth: async (): Promise<InfraHealthResponse> => {
+    const response = await apiClient.get<InfraHealthResponse>('/llm/infra-health')
     return response.data
   },
 }

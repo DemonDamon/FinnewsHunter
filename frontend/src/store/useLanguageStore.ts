@@ -36,6 +36,7 @@ export const globalI18n = {
       alphaMining: 'Alpha因子挖掘',
       agents: '智能体监控',
       tasks: '任务管理',
+      settings: '设置',
     },
     header: {
       title: 'FinnewsHunter',
@@ -187,6 +188,17 @@ export const globalI18n = {
       selectTip: '选择模型 · 兼顾质量与成本',
       noApiKey: '未配置API Key',
       current: '当前',
+    },
+    settings: {
+      lead: '语言、外观和当前模型都在这里。密钥由运行环境提供，不另建一套管理后台。',
+      appearance: '外观',
+      light: '浅色',
+      dark: '深色',
+      language: '语言',
+      model: '模型',
+      modelHint: '点选当前要使用的模型。没有密钥的厂商不能选。',
+      keyReady: '已可用',
+      keyMissing: '密钥未配置',
     },
     debateRoom: {
       title: '投资辩论',
@@ -552,6 +564,7 @@ export const globalI18n = {
       alphaMining: 'Alpha Mining',
       agents: 'Agent Monitor',
       tasks: 'Task Manager',
+      settings: 'Settings',
     },
     header: {
       title: 'FinnewsHunter',
@@ -703,6 +716,17 @@ export const globalI18n = {
       selectTip: 'Select Model - Balance quality & cost',
       noApiKey: 'API Key not configured',
       current: 'Current',
+    },
+    settings: {
+      lead: 'Language, appearance, and the active model live here. Keys stay in the runtime environment.',
+      appearance: 'Appearance',
+      light: 'Light',
+      dark: 'Dark',
+      language: 'Language',
+      model: 'Model',
+      modelHint: 'Choose the model to use. Providers without a key cannot be selected.',
+      keyReady: 'Ready',
+      keyMissing: 'Key not set',
     },
     debateRoom: {
       title: 'Investment Debate',

@@ -290,7 +290,7 @@ export default function Dashboard() {
   return (
     <div className="mx-auto max-w-[1360px] px-6 py-6 sm:px-8">
       {/* Compact Header & Real Status Summary */}
-      <div className="mb-5 flex flex-wrap items-center justify-between gap-4 border-b border-[var(--fh-border)] pb-4">
+      <div className="mb-8 flex flex-wrap items-center justify-between gap-4">
         <div>
           <div className="flex flex-wrap items-baseline gap-3">
             <h1 className="font-editorial text-xl font-semibold text-[var(--fh-text)]">

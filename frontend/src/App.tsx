@@ -8,6 +8,7 @@ import StockAnalysisPage from './pages/StockAnalysisPage'
 import AgentMonitorPage from './pages/AgentMonitorPage'
 import TaskManagerPage from './pages/TaskManagerPage'
 import AlphaMiningPage from './pages/AlphaMiningPage'
+import SettingsPage from './pages/SettingsPage'
 
 function App() {
   return (
@@ -21,6 +22,7 @@ function App() {
           <Route path="agents" element={<AgentMonitorPage />} />
           <Route path="tasks" element={<TaskManagerPage />} />
           <Route path="alpha-mining" element={<AlphaMiningPage />} />
+          <Route path="settings" element={<SettingsPage />} />
         </Route>
       </Routes>
       <Toaster richColors position="top-right" />
