@@ -159,6 +159,16 @@
   border-radius: 0.5rem;
 }
 
+/* Sidebar links: suppress the native WebKit focus ring. Safari draws a thick
+   dark/blue ring around a clicked link that flashes until the next blur;
+   Tailwind's keyboard ring (box-shadow) is unaffected and still shows on Tab. */
+.fh-app aside a,
+.fh-app aside a:focus,
+.fh-app aside a:focus-visible {
+  outline: none;
+  -webkit-focus-ring-color: transparent;
+}
+
 /* Ultra-subtle neutral architectural backdrop */
 .fh-grid-backdrop {
   background-image:
