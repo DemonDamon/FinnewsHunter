@@ -27,6 +27,8 @@ import {
   Newspaper,
   CheckCircle2,
   AlertCircle,
+  Trash2,
+  Download,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import {
@@ -117,6 +119,16 @@ const AGENT_META: Record<
   },
 }
 
+function apiErrorMessage(err: unknown): string {
+  const anyErr = err as {
+    response?: { data?: { detail?: unknown } }
+    message?: string
+  } | null
+  const detail = anyErr?.response?.data?.detail
+  if (typeof detail === 'string' && detail.trim()) return detail
+  return anyErr?.message || String(err)
+}
+
 function readLocalNewsMode(): NewsViewMode {
   try {
     const raw = localStorage.getItem(VIEW_MODE_STORAGE_KEY)
@@ -192,6 +204,21 @@ export default function SettingsPage() {
   const [testingProvider, setTestingProvider] = useState<string | null>(null)
   const [dirty, setDirty] = useState(false)
   const [newsViewMode, setNewsViewMode] = useState<NewsViewMode>(readLocalNewsMode)
+
+  // Add-provider dialog + upstream model fetching (enterprise-style flow)
+  const [showAddProvider, setShowAddProvider] = useState(false)
+  const [addProviderTab, setAddProviderTab] = useState<'template' | 'custom'>('template')
+  const [pickedTemplateId, setPickedTemplateId] = useState<string>('')
+  const [customProviderForm, setCustomProviderForm] = useState({
+    id: '',
+    displayName: '',
+    baseUrl: '',
+    route: 'third-party',
+  })
+  const [addProviderApiKey, setAddProviderApiKey] = useState('')
+  const [showAddProviderKey, setShowAddProviderKey] = useState(false)
+  const [fetchedModels, setFetchedModels] = useState<string[]>([])
+  const [fetchingModels, setFetchingModels] = useState(false)
 
   useEffect(() => {
     if (serverSettings) {
@@ -302,6 +329,125 @@ export default function SettingsPage() {
       toast.error(fallback.message)
     } finally {
       setTestingProvider(null)
+    }
+  }
+
+  const openAddProviderDialog = () => {
+    const existingIds = new Set((draft?.providers ?? []).map((p) => p.value))
+    const available = (draft?.provider_templates ?? []).filter((t) => !existingIds.has(t.id))
+    setAddProviderTab(available.length > 0 ? 'template' : 'custom')
+    setPickedTemplateId(available[0]?.id ?? '')
+    setCustomProviderForm({ id: '', displayName: '', baseUrl: '', route: 'third-party' })
+    setAddProviderApiKey('')
+    setShowAddProviderKey(false)
+    setShowAddProvider(true)
+  }
+
+  const createProviderMutation = useMutation({
+    mutationFn: (payload: {
+      id: string
+      displayName?: string
+      baseUrl: string
+      route?: string
+      models?: string[]
+    }) => llmApi.createProvider(payload),
+    onSuccess: (updated, variables) => {
+      queryClient.setQueryData(['global-settings'], updated)
+      queryClient.invalidateQueries({ queryKey: ['llm-config'] })
+      hydrateFromServer(updated)
+      setShowAddProvider(false)
+      // The created id may be derived server-side (e.g. Chinese ID -> slug
+      // from display name), so select whichever provider is newly present.
+      const knownIds = new Set((draft?.providers ?? []).map((p) => p.value))
+      const createdProvider = updated.providers.find((p) => !knownIds.has(p.value))
+      setSelectedProviderId(createdProvider?.value ?? variables.id.toLowerCase())
+      setFetchedModels([])
+      toast.success(zh ? '供应商已添加，去填写 API Key 即可启用' : 'Provider added — fill in its API key to enable it')
+    },
+    onError: (err: unknown) => {
+      toast.error(zh ? `添加失败：${apiErrorMessage(err)}` : `Add failed: ${apiErrorMessage(err)}`)
+    },
+  })
+
+  const handleSubmitAddProvider = () => {
+    if (addProviderTab === 'template') {
+      const tpl = (draft?.provider_templates ?? []).find((t) => t.id === pickedTemplateId)
+      if (!tpl) {
+        toast.error(zh ? '请选择一个模板' : 'Select a template')
+        return
+      }
+      createProviderMutation.mutate({
+        id: tpl.id,
+        displayName: tpl.label,
+        baseUrl: tpl.base_url,
+        apiKey: addProviderApiKey.trim() || undefined,
+        route: tpl.route,
+        models: tpl.popular_models,
+      })
+      return
+    }
+    if (
+      !customProviderForm.baseUrl.trim() ||
+      (!customProviderForm.id.trim() && !customProviderForm.displayName.trim())
+    ) {
+      toast.error(
+        zh
+          ? '厂商 ID（或显示名）与 Base URL 必填'
+          : 'Provider ID (or display name) and Base URL are required'
+      )
+      return
+    }
+    createProviderMutation.mutate({
+      id: customProviderForm.id.trim(),
+      displayName: customProviderForm.displayName.trim() || undefined,
+      baseUrl: customProviderForm.baseUrl.trim(),
+      apiKey: addProviderApiKey.trim() || undefined,
+      route: customProviderForm.route,
+    })
+  }
+
+  const deleteProviderMutation = useMutation({
+    mutationFn: (providerId: string) => llmApi.deleteProvider(providerId),
+    onSuccess: (updated) => {
+      queryClient.setQueryData(['global-settings'], updated)
+      queryClient.invalidateQueries({ queryKey: ['llm-config'] })
+      hydrateFromServer(updated)
+      setSelectedProviderId(updated.inference.default_provider)
+      setFetchedModels([])
+      toast.success(zh ? '自定义供应商已删除' : 'Custom provider deleted')
+    },
+    onError: (err: unknown) => {
+      toast.error(zh ? `删除失败：${apiErrorMessage(err)}` : `Delete failed: ${apiErrorMessage(err)}`)
+    },
+  })
+
+  const handleDeleteProvider = (providerId: string) => {
+    if (!window.confirm(zh ? '确定删除这个自定义供应商及其全部配置吗？' : 'Delete this custom provider and its configuration?')) {
+      return
+    }
+    deleteProviderMutation.mutate(providerId)
+  }
+
+  const handleFetchModels = async () => {
+    if (!selectedProvider) return
+    setFetchingModels(true)
+    try {
+      const res = await llmApi.fetchModels({
+        provider: selectedProvider.value,
+        base_url: selectedProvider.base_url,
+        api_key: providerKeyInputs[selectedProvider.value] || undefined,
+      })
+      const fresh = res.models.filter((m) => !selectedProvider.models.includes(m))
+      setFetchedModels(fresh)
+      toast.success(
+        zh
+          ? `上游返回 ${res.models.length} 个模型，其中 ${fresh.length} 个尚未添加`
+          : `Upstream returned ${res.models.length} models, ${fresh.length} not yet added`
+      )
+    } catch (err: unknown) {
+      toast.error(zh ? `拉取失败：${apiErrorMessage(err)}` : `Fetch failed: ${apiErrorMessage(err)}`)
+    } finally {
+      setFetchingModels(false)
     }
   }
 
@@ -492,8 +638,18 @@ export default function SettingsPage() {
                       <div className="grid grid-cols-1 md:grid-cols-12">
                         {/* Provider Sidebar List */}
                         <div className="bg-[var(--fh-surface-muted)]/55 p-3 md:col-span-4">
-                          <div className="mb-2 px-2 text-[11px] font-medium text-[var(--fh-text-secondary)]">
-                            {zh ? '供应商列表' : 'Providers'}
+                          <div className="mb-2 flex items-center justify-between px-2">
+                            <span className="text-[11px] font-medium text-[var(--fh-text-secondary)]">
+                              {zh ? '供应商列表' : 'Providers'}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={openAddProviderDialog}
+                              className="inline-flex h-7 items-center gap-1 rounded-md border border-[var(--fh-border)] bg-[var(--fh-surface)] px-2 text-[11.5px] font-medium text-[var(--fh-text)] transition-colors hover:border-[var(--fh-border-strong)] hover:bg-[var(--fh-surface-hover)]"
+                            >
+                              <Plus className="h-3 w-3" />
+                              {zh ? '添加供应商' : 'Add Provider'}
+                            </button>
                           </div>
                           <div className="space-y-1">
                             {draft.providers.map((provider) => {
@@ -512,6 +668,7 @@ export default function SettingsPage() {
                                   onClick={() => {
                                     setSelectedProviderId(provider.value)
                                     setNewModelInput('')
+                                    setFetchedModels([])
                                   }}
                                   className={cn(
                                     'flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left transition-all',
@@ -538,11 +695,18 @@ export default function SettingsPage() {
                                       {zh ? provider.label : provider.label_en}
                                     </span>
                                   </div>
-                                  {isGlobalDefault && (
-                                    <span className="shrink-0 rounded bg-[var(--fh-accent-soft)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--fh-accent)]">
-                                      {zh ? '默认' : 'Active'}
-                                    </span>
-                                  )}
+                                  <div className="flex shrink-0 items-center gap-1">
+                                    {provider.custom && (
+                                      <span className="rounded bg-[var(--fh-surface-muted)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--fh-text-secondary)]">
+                                        {zh ? '自定义' : 'Custom'}
+                                      </span>
+                                    )}
+                                    {isGlobalDefault && (
+                                      <span className="rounded bg-[var(--fh-accent-soft)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--fh-accent)]">
+                                        {zh ? '默认' : 'Active'}
+                                      </span>
+                                    )}
+                                  </div>
                                 </button>
                               )
                             })}
@@ -600,6 +764,18 @@ export default function SettingsPage() {
                                 </div>
                               </div>
 
+                              <div className="flex items-center gap-2">
+                                {selectedProvider.custom && (
+                                  <button
+                                    type="button"
+                                    disabled={deleteProviderMutation.isPending}
+                                    onClick={() => handleDeleteProvider(selectedProvider.value)}
+                                    className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--fh-border)] bg-[var(--fh-bg)] px-3 text-[12px] font-medium text-[var(--fh-danger)] transition-colors hover:border-[var(--fh-danger)]/40 hover:bg-[var(--fh-surface-hover)] disabled:opacity-50"
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5" />
+                                    {zh ? '删除供应商' : 'Delete Provider'}
+                                  </button>
+                                )}
                               <button
                                 type="button"
                                 disabled={testingProvider === selectedProvider.value}
@@ -619,6 +795,7 @@ export default function SettingsPage() {
                                 )}
                                 {zh ? '测试连通性' : 'Test Connection'}
                               </button>
+                              </div>
                             </div>
 
                             {testResults[selectedProvider.value] && (
@@ -713,13 +890,28 @@ export default function SettingsPage() {
 
                             {/* Model Picker + Custom Model Add */}
                             <div className="space-y-2">
-                              <div className="flex items-center justify-between">
+                              <div className="flex items-center justify-between gap-3">
                                 <label className="text-[12px] font-medium text-[var(--fh-text)]">
                                   {zh ? '选择默认模型' : 'Available Models (Click to set default)'}
                                 </label>
-                                <span className="text-[11px] text-[var(--fh-text-secondary)]">
-                                  {zh ? '点击即设为全站默认' : 'Click to set global default'}
-                                </span>
+                                <div className="flex items-center gap-2.5">
+                                  <span className="hidden text-[11px] text-[var(--fh-text-secondary)] sm:inline">
+                                    {zh ? '点击即设为全站默认' : 'Click to set global default'}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    disabled={fetchingModels}
+                                    onClick={handleFetchModels}
+                                    className="inline-flex h-7 items-center gap-1 rounded-md border border-[var(--fh-border)] bg-[var(--fh-bg)] px-2 text-[11.5px] font-medium text-[var(--fh-text)] transition-colors hover:bg-[var(--fh-surface-hover)] disabled:opacity-50"
+                                  >
+                                    {fetchingModels ? (
+                                      <Loader2 className="h-3 w-3 animate-spin" />
+                                    ) : (
+                                      <Download className="h-3 w-3" />
+                                    )}
+                                    {zh ? '拉取模型' : 'Fetch Models'}
+                                  </button>
+                                </div>
                               </div>
 
                               <div className="space-y-1.5">
@@ -849,6 +1041,38 @@ export default function SettingsPage() {
                                   {zh ? '添加' : 'Add'}
                                 </button>
                               </div>
+
+                              {fetchedModels.length > 0 && (
+                                <div className="pt-1.5">
+                                  <div className="mb-1.5 text-[11px] text-[var(--fh-text-secondary)]">
+                                    {zh
+                                      ? `从上游拉取到 ${fetchedModels.length} 个未添加模型（点击添加）：`
+                                      : `${fetchedModels.length} upstream models not yet added (click to add):`}
+                                  </div>
+                                  <div className="flex max-h-32 flex-wrap gap-1.5 overflow-y-auto pr-1">
+                                    {fetchedModels.slice(0, 80).map((modelId) => (
+                                      <button
+                                        key={modelId}
+                                        type="button"
+                                        onClick={() => {
+                                          updateDraft((prev) => ({
+                                            ...prev,
+                                            providers: prev.providers.map((p) =>
+                                              p.value === selectedProvider.value && !p.models.includes(modelId)
+                                                ? { ...p, models: [...p.models, modelId] }
+                                                : p
+                                            ),
+                                          }))
+                                          setFetchedModels((prev) => prev.filter((m) => m !== modelId))
+                                        }}
+                                        className="rounded-md border border-[var(--fh-border)] bg-[var(--fh-bg)] px-2 py-1 font-mono-num text-[11px] text-[var(--fh-text)] transition-colors hover:border-[var(--fh-accent-border)] hover:bg-[var(--fh-accent-soft)]"
+                                      >
+                                        + {modelId}
+                                      </button>
+                                    ))}
+                                  </div>
+                                </div>
+                              )}
                             </div>
                           </div>
                         )}
@@ -2263,6 +2487,216 @@ export default function SettingsPage() {
             )}
           </div>
         </div>
+
+        {/* Add Provider Dialog (template / custom, mirroring the enterprise flow) */}
+        {showAddProvider && draft && (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-4"
+            onClick={() => setShowAddProvider(false)}
+          >
+            <div
+              className="max-h-[88vh] w-full max-w-md overflow-y-auto rounded-2xl bg-[var(--fh-surface)] p-5"
+              style={{ boxShadow: '0 0 0 1px var(--fh-sheet-ring), 0 16px 48px rgba(15, 23, 42, 0.18)' }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="mb-1 flex items-start justify-between gap-3">
+                <div>
+                  <h3 className="text-[15px] font-semibold tracking-tight text-[var(--fh-text)]">
+                    {zh ? '添加供应商' : 'Add Provider'}
+                  </h3>
+                  <p className="mt-0.5 text-[12px] text-[var(--fh-text-secondary)]">
+                    {zh
+                      ? '从模板快速添加官方厂商，或填写任意 OpenAI 兼容端点。创建后在右侧填写 API Key 并测试连通性。'
+                      : 'Add an official provider from a template, or any OpenAI-compatible endpoint. Then set its API key and test the connection.'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowAddProvider(false)}
+                  className="rounded-md p-1 text-[var(--fh-text-secondary)] hover:bg-[var(--fh-surface-hover)] hover:text-[var(--fh-text)]"
+                  aria-label={zh ? '关闭' : 'Close'}
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <div className="mt-3">
+                <SegmentedControl<'template' | 'custom'>
+                  value={addProviderTab}
+                  onChange={setAddProviderTab}
+                  options={[
+                    { value: 'template', label: zh ? '从模板添加' : 'From Template' },
+                    { value: 'custom', label: zh ? '自定义供应商' : 'Custom Provider' },
+                  ]}
+                />
+              </div>
+
+              {addProviderTab === 'template' ? (
+                <div className="mt-4 space-y-1.5">
+                  {(draft.provider_templates ?? []).filter(
+                    (t) => !draft.providers.some((p) => p.value === t.id)
+                  ).length === 0 ? (
+                    <p className="py-4 text-center text-[12.5px] text-[var(--fh-text-secondary)]">
+                      {zh ? '全部模板厂商都已添加' : 'All template providers already added'}
+                    </p>
+                  ) : (
+                    (draft.provider_templates ?? [])
+                      .filter((t) => !draft.providers.some((p) => p.value === t.id))
+                      .map((tpl) => {
+                        const active = pickedTemplateId === tpl.id
+                        return (
+                          <button
+                            key={tpl.id}
+                            type="button"
+                            onClick={() => setPickedTemplateId(tpl.id)}
+                            className={cn(
+                              'flex w-full items-center justify-between gap-3 rounded-lg px-3 py-2.5 text-left transition-all',
+                              active
+                                ? 'bg-[var(--fh-accent-soft)]'
+                                : 'bg-[var(--fh-bg)] hover:bg-[var(--fh-surface-hover)]'
+                            )}
+                            style={{
+                              boxShadow: active
+                                ? '0 0 0 1.5px var(--fh-accent)'
+                                : '0 0 0 1px var(--fh-sheet-ring)',
+                            }}
+                          >
+                            <span className="min-w-0">
+                              <span className="block truncate text-[13px] font-medium text-[var(--fh-text)]">
+                                {zh ? tpl.label : tpl.label_en}
+                              </span>
+                              <span className="block truncate font-mono-num text-[11px] text-[var(--fh-text-secondary)]">
+                                {tpl.base_url}
+                              </span>
+                            </span>
+                            <span className="shrink-0 rounded bg-[var(--fh-surface-muted)] px-1.5 py-0.5 font-mono-num text-[10.5px] text-[var(--fh-text-secondary)]">
+                              {tpl.id}
+                            </span>
+                          </button>
+                        )
+                      })
+                  )}
+                </div>
+              ) : (
+                <div className="mt-4 space-y-3.5">
+                  <div className="space-y-1.5">
+                    <label className="block text-[12px] font-medium text-[var(--fh-text)]">
+                      {zh ? '厂商 ID' : 'Provider ID'} *
+                    </label>
+                    <input
+                      type="text"
+                      value={customProviderForm.id}
+                      onChange={(e) =>
+                        setCustomProviderForm((prev) => ({ ...prev, id: e.target.value }))
+                      }
+                      placeholder="my-gateway"
+                      className={cn(inputClass, 'font-mono-num')}
+                    />
+                    <p className="text-[11px] text-[var(--fh-text-secondary)]">
+                      {zh
+                        ? '英文小写字母、数字、连字符或下划线，例如 minimax、ollama-local。若这里填中文名，会自动用下方显示名中的英文 slug 作为 ID'
+                        : 'Lowercase slug, e.g. minimax. If you enter a Chinese name here, the slug is derived from the display name below'}
+                    </p>
+                  </div>
+                  <div className="space-y-1.5">
+                    <label className="block text-[12px] font-medium text-[var(--fh-text)]">
+                      {zh ? '显示名称（可选）' : 'Display Name (optional)'}
+                    </label>
+                    <input
+                      type="text"
+                      value={customProviderForm.displayName}
+                      onChange={(e) =>
+                        setCustomProviderForm((prev) => ({ ...prev, displayName: e.target.value }))
+                      }
+                      placeholder={zh ? '留空则使用厂商 ID' : 'Defaults to provider ID'}
+                      className={inputClass}
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <label className="block text-[12px] font-medium text-[var(--fh-text)]">
+                      Base URL *
+                    </label>
+                    <input
+                      type="text"
+                      value={customProviderForm.baseUrl}
+                      onChange={(e) =>
+                        setCustomProviderForm((prev) => ({ ...prev, baseUrl: e.target.value }))
+                      }
+                      placeholder="https://api.example.com/v1"
+                      className={cn(inputClass, 'font-mono-num')}
+                    />
+                    <p className="text-[11px] text-[var(--fh-text-secondary)]">
+                      {zh ? 'OpenAI 兼容接口根地址，通常以 /v1 结尾' : 'OpenAI-compatible API root, usually ending in /v1'}
+                    </p>
+                  </div>
+                  <div className="space-y-1.5">
+                    <label className="block text-[12px] font-medium text-[var(--fh-text)]">
+                      {zh ? '路由类型' : 'Route'}
+                    </label>
+                    <select
+                      value={customProviderForm.route}
+                      onChange={(e) =>
+                        setCustomProviderForm((prev) => ({ ...prev, route: e.target.value }))
+                      }
+                      className={cn(selectClass, 'w-full')}
+                    >
+                      <option value="third-party">{zh ? '三方服务' : 'Third-party'}</option>
+                      <option value="private-cloud">{zh ? '私有云' : 'Private Cloud'}</option>
+                      <option value="local">{zh ? '本地部署' : 'Local'}</option>
+                    </select>
+                  </div>
+                </div>
+              )}
+
+              <div className="mt-4 space-y-1.5">
+                <label className="block text-[12px] font-medium text-[var(--fh-text)]">
+                  API Key{zh ? '（可选，也可创建后在右侧填写）' : ' (optional — or fill in after creation)'}
+                </label>
+                <div className="relative">
+                  <input
+                    type={showAddProviderKey ? 'text' : 'password'}
+                    value={addProviderApiKey}
+                    onChange={(e) => setAddProviderApiKey(e.target.value)}
+                    placeholder="sk-..."
+                    autoComplete="off"
+                    className={cn(inputClass, 'pr-10 font-mono-num')}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowAddProviderKey((prev) => !prev)}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--fh-text-secondary)] hover:text-[var(--fh-text)]"
+                    aria-label={zh ? '显示或隐藏 API Key' : 'Toggle API key visibility'}
+                  >
+                    {showAddProviderKey ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                  </button>
+                </div>
+              </div>
+
+              <div className="mt-5 flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowAddProvider(false)}
+                  className="h-8 rounded-lg border border-[var(--fh-border)] bg-[var(--fh-bg)] px-3.5 text-[12.5px] font-medium text-[var(--fh-text)] transition-colors hover:bg-[var(--fh-surface-hover)]"
+                >
+                  {zh ? '取消' : 'Cancel'}
+                </button>
+                <button
+                  type="button"
+                  disabled={createProviderMutation.isPending}
+                  onClick={handleSubmitAddProvider}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[var(--fh-ink-panel)] px-4 text-[12.5px] font-medium text-[var(--fh-ink-panel-text)] transition-opacity hover:opacity-90 disabled:opacity-40"
+                >
+                  {createProviderMutation.isPending ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Plus className="h-3.5 w-3.5" />
+                  )}
+                  {zh ? '添加供应商' : 'Add Provider'}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
 
         {/* Single Clean Bottom Save Bar (Only for backend-persisted tabs) */}
         {activeTab !== 'general' && draft && (

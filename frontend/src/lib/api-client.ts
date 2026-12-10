@@ -256,6 +256,18 @@ export interface GlobalProviderSetting {
   base_url: string
   default_base_url: string
   models: string[]
+  custom?: boolean
+  enabled?: boolean
+  route?: string
+}
+
+export interface ProviderTemplate {
+  id: string
+  label: string
+  label_en: string
+  base_url: string
+  route: string
+  popular_models: string[]
 }
 
 export interface AgentProfileSetting {
@@ -305,6 +317,7 @@ export interface GlobalSettingsResponse {
     timeout: number
   }
   providers: GlobalProviderSetting[]
+  provider_templates?: ProviderTemplate[]
   agents: Record<string, AgentProfileSetting>
   debate: DebateGlobalSettings
   search: {
@@ -396,6 +409,46 @@ export const llmApi = {
    */
   getInfraHealth: async (): Promise<InfraHealthResponse> => {
     const response = await apiClient.get<InfraHealthResponse>('/llm/infra-health')
+    return response.data
+  },
+
+  /**
+   * 新增自定义供应商（OpenAI 兼容），保存后返回最新全局设置
+   */
+  createProvider: async (payload: {
+    id: string
+    displayName?: string
+    baseUrl: string
+    apiKey?: string
+    route?: string
+    models?: string[]
+  }): Promise<GlobalSettingsResponse> => {
+    const response = await apiClient.post<GlobalSettingsResponse>('/llm/providers', payload)
+    return response.data
+  },
+
+  /**
+   * 删除自定义供应商，保存后返回最新全局设置
+   */
+  deleteProvider: async (providerId: string): Promise<GlobalSettingsResponse> => {
+    const response = await apiClient.delete<GlobalSettingsResponse>(
+      `/llm/providers/${encodeURIComponent(providerId)}`
+    )
+    return response.data
+  },
+
+  /**
+   * 拉取上游 /models 列表（内置、自定义或临时 Base URL 均可）
+   */
+  fetchModels: async (params: {
+    provider?: string
+    api_key?: string
+    base_url?: string
+  }): Promise<{ models: string[] }> => {
+    const response = await apiClient.post<{ models: string[] }>(
+      '/llm/providers/fetch-models',
+      params
+    )
     return response.data
   },
 }
