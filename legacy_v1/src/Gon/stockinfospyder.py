@@ -43,9 +43,20 @@ class StockInfoSpyder(Spyder):
     def get_stock_code_info(self):
         # TODO:每半年需要更新一次
         stock_info_df = ak.stock_info_a_code_name()  # 获取所有A股code和name
-        stock_symbol_code = ak.stock_zh_a_spot().get(["symbol", "code"])  # 获取A股所有股票的symbol和code
+        try:
+            stock_symbol_code = ak.stock_zh_a_spot().get(["symbol", "code"])  # 获取A股所有股票的symbol和code
+            symbol_map = dict(zip(stock_symbol_code.code, stock_symbol_code.symbol))
+        except Exception:
+            # 新浪接口被限流/返回HTML时 demjson 会抛 JSONDecodeError；回退为按代码前缀推导 symbol。
+            logging.warning("ak.stock_zh_a_spot() 不可用，回退按代码前缀推导 symbol（sh/sz/bj）")
+            symbol_map = {}
         for _id in range(stock_info_df.shape[0]):
-            _symbol = stock_symbol_code[stock_symbol_code.code == stock_info_df.iloc[_id].code].symbol.values
+            _code = str(stock_info_df.iloc[_id].code)
+            if _code in symbol_map:
+                _symbol = [symbol_map[_code]]
+            else:
+                _prefix = 'sh' if _code[:1] in ('6', '9') else ('bj' if _code[:1] in ('4', '8') else 'sz')
+                _symbol = [_prefix + _code]
             if len(_symbol) != 0:
                 _dict = {"symbol": _symbol[0]}
                 _dict.update(stock_info_df.iloc[_id].to_dict())

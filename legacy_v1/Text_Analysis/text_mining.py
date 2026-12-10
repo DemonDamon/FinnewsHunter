@@ -16,7 +16,7 @@ from gensim import corpora, utils
 
 from sklearn import svm
 from sklearn.ensemble import RandomForestClassifier 
-from sklearn.externals import joblib
+import joblib  # sklearn.externals.joblib 已移除（scikit-learn >= 0.23），独立包 import joblib
 from sklearn.model_selection import GridSearchCV
 from sklearn.metrics import classification_report
 import sklearn.exceptions

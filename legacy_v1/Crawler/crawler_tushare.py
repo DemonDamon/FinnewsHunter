@@ -1,3 +1,4 @@
+import os
 import pymongo
 import tushare as ts
 import datetime
@@ -10,7 +11,8 @@ class CrawlStockData(object):
 		self.IP = kwarg['IP']
 		self.PORT = kwarg['PORT']
 		self.ConnDB()
-		self.stockDailyPath = 'D:\\stock_daliy'
+		self.stockDailyPath = kwarg.get('stockDailyPath', os.path.join(os.getcwd(), 'stock_daily'))
+		os.makedirs(self.stockDailyPath, exist_ok=True)
 
 	def ConnDB(self):
 		self._Conn = pymongo.MongoClient(self.IP, self.PORT) 
@@ -85,9 +87,13 @@ class CrawlStockData(object):
 	def getStockDayHistory(self,dbName,stockCode):
 		db = self._Conn[dbName]
 		collection = db.get_collection(stockCode)
-		Path = self.stockDailyPath + '\\' + stockCode + '.txt'
+		path = os.path.join(self.stockDailyPath, stockCode + '.txt')
+		if not os.path.isfile(path):
+			raise FileNotFoundError(
+				f"未找到日线数据文件 {path}，请先将该股票的日线 txt 放到 stock_daily 目录"
+			)
 		data = []
-		for row in open(Path,'r'):
+		for row in open(path, 'r'):
 			line = row.split()
 			data.append(line)
 		Dict = {}
