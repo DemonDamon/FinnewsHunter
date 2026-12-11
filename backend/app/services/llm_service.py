@@ -302,9 +302,19 @@ def get_llm_provider(
         custom_service = LLMService(provider=provider, model=model)
         return custom_service.llm_provider
     
-    # 否则使用全局实例
-    if _llm_service is None:
-        _llm_service = LLMService()
+    # 否则使用全局实例，但必须跟随运行时设置：
+    # 设置中心切换默认厂商/模型/Key 后旧单例会继续打已失效的上游通道
+    #（如网关单模型通道故障时 followup 仍用旧模型报错）。
+    candidate = LLMService(provider=provider, model=model)
+    if _llm_service is None or (
+        _llm_service.provider_name != candidate.provider_name
+        or _llm_service.model != candidate.model
+        or _llm_service.api_key != candidate.api_key
+        or _llm_service.base_url != candidate.base_url
+        or _llm_service.temperature != candidate.temperature
+        or _llm_service.max_tokens != candidate.max_tokens
+    ):
+        _llm_service = candidate
     return _llm_service.llm_provider
 
 
