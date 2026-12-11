@@ -342,7 +342,7 @@ export default function NewsSplitReader({
                       </button>
                     </div>
                     {showFullAnalysis && (
-                      <div className="prose prose-sm dark:prose-invert max-w-none px-4 py-3.5 text-[13.5px] leading-relaxed text-[var(--fh-text)]">
+                      <div className="fh-markdown max-w-none px-4 py-3.5">
                         <ReactMarkdown remarkPlugins={[remarkGfm]}>
                           {cleanMarkdown(latestAnalysis.analysis_result || latestAnalysis.summary || '')}
                         </ReactMarkdown>

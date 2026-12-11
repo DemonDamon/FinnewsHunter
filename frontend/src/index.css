@@ -169,6 +169,142 @@
   -webkit-focus-ring-color: transparent;
 }
 
+/* Markdown typography for streamed analyst/debate output and article bodies.
+   (The `prose` utility classes used across views have no typography plugin
+   behind them, so this token-aware stylesheet provides the real rendering.) */
+.fh-markdown {
+  font-size: 13.5px;
+  line-height: 1.75;
+  color: var(--fh-text);
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+.fh-markdown > :first-child {
+  margin-top: 0;
+}
+.fh-markdown > :last-child {
+  margin-bottom: 0;
+}
+.fh-markdown p {
+  margin: 0 0 0.7em;
+}
+.fh-markdown h1,
+.fh-markdown h2,
+.fh-markdown h3,
+.fh-markdown h4 {
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--fh-text);
+  margin: 1.1em 0 0.45em;
+}
+.fh-markdown h1 {
+  font-size: 16.5px;
+}
+.fh-markdown h2 {
+  font-size: 15px;
+}
+.fh-markdown h3 {
+  font-size: 14px;
+}
+.fh-markdown h4 {
+  font-size: 13.5px;
+}
+.fh-markdown ul,
+.fh-markdown ol {
+  margin: 0.35em 0 0.85em;
+  padding-left: 1.5em;
+}
+.fh-markdown li {
+  margin: 0.3em 0;
+}
+.fh-markdown li::marker {
+  color: var(--fh-text-secondary);
+}
+.fh-markdown strong,
+.fh-markdown b {
+  font-weight: 600;
+}
+.fh-markdown a {
+  color: var(--fh-accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.fh-markdown code {
+  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.85em;
+  background: var(--fh-surface-muted);
+  padding: 0.1em 0.35em;
+  border-radius: 4px;
+}
+.fh-markdown pre {
+  background: var(--fh-surface-muted);
+  padding: 10px 12px;
+  border-radius: 8px;
+  overflow-x: auto;
+  margin: 0.8em 0;
+}
+.fh-markdown pre code {
+  background: transparent;
+  padding: 0;
+}
+.fh-markdown blockquote {
+  border-left: 3px solid var(--fh-accent-border);
+  padding-left: 0.9em;
+  margin: 0.8em 0;
+  color: var(--fh-text-secondary);
+}
+.fh-markdown hr {
+  border: 0;
+  border-top: 1px solid var(--fh-border);
+  margin: 1.1em 0;
+}
+.fh-markdown table {
+  display: block;
+  width: 100%;
+  overflow-x: auto;
+  border-collapse: collapse;
+  margin: 0.8em 0;
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+.fh-markdown th,
+.fh-markdown td {
+  border: 1px solid var(--fh-border);
+  padding: 6px 9px;
+  text-align: left;
+  vertical-align: top;
+}
+.fh-markdown th {
+  background: var(--fh-surface-muted);
+  font-weight: 600;
+  white-space: nowrap;
+}
+/* Variant for dark/blue chat bubbles (user-side messages) */
+.fh-markdown-on-dark {
+  color: #fff;
+}
+.fh-markdown-on-dark h1,
+.fh-markdown-on-dark h2,
+.fh-markdown-on-dark h3,
+.fh-markdown-on-dark h4,
+.fh-markdown-on-dark strong,
+.fh-markdown-on-dark b {
+  color: #fff;
+}
+.fh-markdown-on-dark a {
+  color: #fff;
+}
+.fh-markdown-on-dark th {
+  background: rgba(255, 255, 255, 0.14);
+}
+.fh-markdown-on-dark th,
+.fh-markdown-on-dark td {
+  border-color: rgba(255, 255, 255, 0.35);
+}
+.fh-markdown-on-dark li::marker {
+  color: rgba(255, 255, 255, 0.75);
+}
+
 /* Ultra-subtle neutral architectural backdrop */
 .fh-grid-backdrop {
   background-image:

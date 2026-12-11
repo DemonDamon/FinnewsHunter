@@ -371,7 +371,7 @@ export default function NewsDetailDrawer({
                 </div>
               ) : (
                 // 解析后的文本展示
-                <div className="prose prose-sm max-w-none">
+                <div className="fh-markdown max-w-none">
                   <div className="text-gray-700 leading-relaxed whitespace-pre-wrap">
                     {news.content.split('\n').map((paragraph, idx) => (
                       <p key={idx} className="mb-4">
@@ -414,7 +414,7 @@ export default function NewsDetailDrawer({
                           {analysis.summary && (
                             <div>
                               <h4 className="font-medium text-sm text-gray-700 mb-2">摘要</h4>
-                              <div className="prose prose-sm max-w-none">
+                              <div className="fh-markdown max-w-none">
                                 <ReactMarkdown
                                   remarkPlugins={[remarkGfm]}
                                   className="text-sm text-gray-600 leading-relaxed"
@@ -455,7 +455,7 @@ export default function NewsDetailDrawer({
                           {analysis.analysis_result && (
                             <div>
                               <h4 className="font-medium text-sm text-gray-700 mb-2">详细分析</h4>
-                              <div className="prose prose-sm max-w-none">
+                              <div className="fh-markdown max-w-none">
                                 <ReactMarkdown
                                   remarkPlugins={[remarkGfm]}
                                   className="text-sm text-gray-600 leading-relaxed"

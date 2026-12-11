@@ -1870,7 +1870,7 @@ export default function StockAnalysisPage() {
                   </CardHeader>
                   <CardContent>
                     {streamingContent.quick ? (
-                      <div className="prose prose-sm max-w-none prose-headings:text-blue-800">
+                      <div className="fh-markdown max-w-none prose-headings:text-blue-800">
                         <ReactMarkdown remarkPlugins={[remarkGfm]}>
                           {streamingContent.quick}
                         </ReactMarkdown>
@@ -1972,7 +1972,7 @@ export default function StockAnalysisPage() {
                     </CardHeader>
                     <CardContent>
                       {streamingContent.bull ? (
-                        <div className="prose prose-sm max-w-none prose-headings:text-emerald-800 max-h-96 overflow-y-auto">
+                        <div className="fh-markdown max-w-none prose-headings:text-emerald-800 max-h-96 overflow-y-auto">
                           <ReactMarkdown remarkPlugins={[remarkGfm]}>
                             {streamingContent.bull}
                           </ReactMarkdown>
@@ -2044,7 +2044,7 @@ export default function StockAnalysisPage() {
                     </CardHeader>
                     <CardContent>
                       {streamingContent.bear ? (
-                        <div className="prose prose-sm max-w-none prose-headings:text-rose-800 max-h-96 overflow-y-auto">
+                        <div className="fh-markdown max-w-none prose-headings:text-rose-800 max-h-96 overflow-y-auto">
                           <ReactMarkdown remarkPlugins={[remarkGfm]}>
                             {streamingContent.bear}
                           </ReactMarkdown>
@@ -2116,7 +2116,7 @@ export default function StockAnalysisPage() {
                     </CardHeader>
                     <CardContent>
                       {streamingContent.manager ? (
-                        <div className="prose prose-sm max-w-none prose-headings:text-indigo-800">
+                        <div className="fh-markdown max-w-none prose-headings:text-indigo-800">
                           <ReactMarkdown remarkPlugins={[remarkGfm]}>
                             {streamingContent.manager}
                           </ReactMarkdown>
@@ -2161,7 +2161,7 @@ export default function StockAnalysisPage() {
                     </CardDescription>
                   </CardHeader>
                   <CardContent>
-                    <div className="prose prose-sm max-w-none prose-headings:text-blue-800 prose-headings:font-semibold">
+                    <div className="fh-markdown max-w-none prose-headings:text-blue-800 prose-headings:font-semibold">
                       <ReactMarkdown remarkPlugins={[remarkGfm]}>
                         {debateResult.quick_analysis.analysis || t.stockDetail.analysisComplete}
                       </ReactMarkdown>
@@ -2281,7 +2281,7 @@ export default function StockAnalysisPage() {
                       </div>
                     </CardHeader>
                     <CardContent>
-                      <div className="prose prose-sm max-w-none prose-headings:text-emerald-800 prose-headings:font-semibold">
+                      <div className="fh-markdown max-w-none prose-headings:text-emerald-800 prose-headings:font-semibold">
                         <ReactMarkdown remarkPlugins={[remarkGfm]}>
                           {debateResult.bull_analysis?.analysis || t.stockDetail.analysisGenerating}
                         </ReactMarkdown>
@@ -2341,7 +2341,7 @@ export default function StockAnalysisPage() {
                       </div>
                     </CardHeader>
                     <CardContent>
-                      <div className="prose prose-sm max-w-none prose-headings:text-rose-800 prose-headings:font-semibold">
+                      <div className="fh-markdown max-w-none prose-headings:text-rose-800 prose-headings:font-semibold">
                         <ReactMarkdown remarkPlugins={[remarkGfm]}>
                           {debateResult.bear_analysis?.analysis || t.stockDetail.analysisGenerating}
                         </ReactMarkdown>
@@ -2425,7 +2425,7 @@ export default function StockAnalysisPage() {
                       </div>
                     </CardHeader>
                     <CardContent>
-                      <div className="prose prose-sm max-w-none prose-headings:text-blue-800 prose-headings:font-semibold">
+                      <div className="fh-markdown max-w-none prose-headings:text-blue-800 prose-headings:font-semibold">
                         <ReactMarkdown remarkPlugins={[remarkGfm]}>
                           {debateResult.final_decision?.decision || t.stockDetail.decisionGenerating}
                         </ReactMarkdown>

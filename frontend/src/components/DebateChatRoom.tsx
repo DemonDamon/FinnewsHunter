@@ -259,8 +259,8 @@ const ChatBubble: React.FC<{
         )}>
           {message.content ? (
             <div className={cn(
-              "prose prose-sm max-w-none",
-              isRight ? "prose-invert" : "prose-gray"
+              "fh-markdown max-w-none",
+              isRight && "fh-markdown-on-dark"
             )}>
               <ReactMarkdown remarkPlugins={[remarkGfm]}>
                 {message.content}
