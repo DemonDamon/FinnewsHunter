@@ -5,6 +5,7 @@ import logging
 from typing import Optional, Dict, Any, Union
 from agenticx import LiteLLMProvider, LLMResponse
 from agenticx.llms.bailian_provider import BailianProvider
+from agenticx.llms.litellm_provider import normalize_litellm_model_for_openai_compat_gateway
 
 from ..core.config import settings
 from ..core.runtime_settings import ensure_loaded, get_custom_provider
@@ -82,8 +83,10 @@ class LLMService:
 
         # 自定义供应商（设置中心新增的 OpenAI 兼容厂商）：按注册表补齐 Key 与 Base URL，
         # 显式传入的 api_key / base_url 仍优先。
+        self._is_custom_provider = False
         custom_provider = get_custom_provider(self.provider_name)
         if custom_provider:
+            self._is_custom_provider = True
             if not self.api_key:
                 self.api_key = custom_provider.get("api_key")
             if not self.base_url:
@@ -119,8 +122,16 @@ class LLMService:
                 return provider
             else:
                 # 使用 LiteLLMProvider（通用 provider）
+                # 自定义厂商一律按 OpenAI 兼容网关处理：LiteLLM 要求模型名带
+                # openai/ 前缀才知道走自定义 base_url（裸模型名会报
+                # "LLM Provider NOT provided"），复用 AgenticX 的归一化 helper。
+                effective_model = self.model
+                if getattr(self, "_is_custom_provider", False):
+                    effective_model = normalize_litellm_model_for_openai_compat_gateway(
+                        self.model, self.base_url
+                    )
                 provider_kwargs = {
-                    "model": self.model,
+                    "model": effective_model,
                     "temperature": self.temperature,
                     "max_tokens": self.max_tokens,
                     "api_key": self.api_key,
@@ -167,8 +178,10 @@ class LLMService:
             if "max_tokens" not in kwargs:
                 kwargs["max_tokens"] = self.max_tokens
             
-            response: LLMResponse = self.llm_provider.generate(
-                messages=messages,
+            # LiteLLMProvider.generate(prompt) 不接受 messages= 关键字且返回 str；
+            # 与辩论智能体一致走 invoke(messages) 并取 LLMResponse.content。
+            response: LLMResponse = self.llm_provider.invoke(
+                messages,
                 **kwargs
             )
             
