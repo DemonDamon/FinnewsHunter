@@ -338,6 +338,16 @@ html.dark .fh-grid-backdrop {
   background: rgba(100, 116, 139, 0.42);
 }
 
+/* Streaming text containers: hide scrollbar (auto-scrolled to bottom during streaming) */
+.fh-stream-scroll {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.fh-stream-scroll::-webkit-scrollbar {
+  display: none;
+}
+
 /* Dark mode compatibility for legacy Tailwind utility classes in inner views */
 html.dark .bg-white,
 html.dark .bg-white\/90,

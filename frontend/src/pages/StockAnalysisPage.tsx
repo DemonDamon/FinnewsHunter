@@ -144,6 +144,7 @@ export default function StockAnalysisPage() {
       // storage unavailable; keep in-memory state only
     }
   }, [copilotOpen])
+
   
   // 流式辩论状态
   const [isStreaming, setIsStreaming] = useState(false)
@@ -154,6 +155,13 @@ export default function StockAnalysisPage() {
     manager: string
     quick: string
   }>({ bull: '', bear: '', manager: '', quick: '' })
+  // 流式输出时保持文本容器自动滚到底部（输出光标可见，滚动条已隐藏）
+  useEffect(() => {
+    if (!isStreaming) return
+    document.querySelectorAll('.fh-stream-scroll').forEach(el => {
+      el.scrollTop = el.scrollHeight
+    })
+  }, [streamingContent, isStreaming])
   const [activeAgent, setActiveAgent] = useState<string | null>(null)
   const [currentRound, setCurrentRound] = useState<{ round: number; maxRounds: number } | null>(null)
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([])
@@ -1715,7 +1723,7 @@ export default function StockAnalysisPage() {
                     </CardHeader>
                     <CardContent>
                       {streamingContent.bull ? (
-                        <div className="fh-markdown max-w-none prose-headings:text-emerald-800 max-h-96 overflow-y-auto">
+                        <div className="fh-markdown fh-stream-scroll max-w-none prose-headings:text-emerald-800 max-h-96 overflow-y-auto">
                           <ReactMarkdown remarkPlugins={[remarkGfm]}>
                             {streamingContent.bull}
                           </ReactMarkdown>
@@ -1787,7 +1795,7 @@ export default function StockAnalysisPage() {
                     </CardHeader>
                     <CardContent>
                       {streamingContent.bear ? (
-                        <div className="fh-markdown max-w-none prose-headings:text-rose-800 max-h-96 overflow-y-auto">
+                        <div className="fh-markdown fh-stream-scroll max-w-none prose-headings:text-rose-800 max-h-96 overflow-y-auto">
                           <ReactMarkdown remarkPlugins={[remarkGfm]}>
                             {streamingContent.bear}
                           </ReactMarkdown>
