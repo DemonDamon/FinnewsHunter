@@ -13,7 +13,7 @@ import { useSettingsStore } from '@/store/useSettingsStore'
 import DebateChatRoom, { ChatMessage, ChatRole } from '@/components/DebateChatRoom'
 import DebateHistorySidebar from '@/components/DebateHistorySidebar'
 import { useDebateStore, DebateSession } from '@/store/useDebateStore'
-import type { MentionTarget } from '@/components/MentionInput'
+import MentionInput, { type MentionTarget } from '@/components/MentionInput'
 import {
   TrendingUp,
   TrendingDown,
@@ -624,6 +624,24 @@ export default function StockAnalysisPage() {
     }
   }, [stockCode, stockName, debateMode, agentToRole])
 
+  // 追问失败收尾：清掉 pending 的「思考中…」占位并提示（上游异常原文只进控制台）
+  const failFollowUpMessage = useCallback((detail: string) => {
+    console.error('FollowUp failed:', detail)
+    const friendly = /do request failed|InternalServerError|upstream|litellm/i.test(detail)
+      ? '回复失败：模型服务暂时不可用，请稍后重试'
+      : `回复失败：${detail.slice(0, 120)}`
+    toast.error(friendly)
+    const msgId = currentMessageIdRef.current
+    if (msgId) {
+      setChatMessages(prev => prev.map(msg => msg.id === msgId
+        ? { ...msg, isStreaming: false, content: msg.content || '⚠️ 回复失败，模型服务暂时不可用，请稍后重试。' }
+        : msg))
+      currentMessageIdRef.current = null
+    }
+    setActiveAgent(null)
+    setIsStreaming(false)
+  }, [])
+
   // 处理追问 SSE 事件
   const handleFollowUpEvent = useCallback((event: SSEDebateEvent) => {
     console.log('FollowUp Event:', event.type, event.data)
@@ -687,8 +705,7 @@ export default function StockAnalysisPage() {
         break
         
       case 'error':
-        toast.error(`回复失败: ${event.data.message}`)
-        setIsStreaming(false)
+        failFollowUpMessage(String(event.data.message || '回复失败'))
         break
     }
   }, [agentToRole])
@@ -726,6 +743,17 @@ export default function StockAnalysisPage() {
       .map(m => `【${roleNames[m.role] || m.role}】${m.content.slice(0, 200)}`)
       .join('\n')
     
+    // @ 提及决定回复智能体：优先结构化 mentions，其次解析问题文本中的 @ 名
+    const agentMention = mentions?.find(m => m.type === 'agent')
+    let targetAgent = agentMention?.id
+    if (!targetAgent) {
+      const lower = content.toLowerCase()
+      if (content.includes('多方') || content.includes('看多') || lower.includes('@bull')) targetAgent = 'bull'
+      else if (content.includes('空方') || content.includes('看空') || lower.includes('@bear')) targetAgent = 'bear'
+      else if (content.includes('数据专员')) targetAgent = 'data_collector'
+      else if (content.includes('投资经理') || content.includes('经理') || lower.includes('@manager')) targetAgent = 'manager'
+    }
+
     // 开始流式请求
     setIsStreaming(true)
     
@@ -734,12 +762,12 @@ export default function StockAnalysisPage() {
         stock_code: stockCode,
         stock_name: stockName,
         question: content,
+        target_agent: targetAgent,
         context: contextSummary
       },
       handleFollowUpEvent,
       (error) => {
-        toast.error(`回复失败: ${error.message}`)
-        setIsStreaming(false)
+        failFollowUpMessage(error.message)
       },
       () => {
         setIsStreaming(false)
@@ -751,8 +779,8 @@ export default function StockAnalysisPage() {
   }, [stockCode, stockName, chatMessages, handleFollowUpEvent])
 
   // 抽屉底部输入框发送：并行/快速完成后的首次追问需带上多空结论作为上下文
-  const handleDrawerComposerSend = useCallback(() => {
-    const q = followUpInput.trim()
+  const handleDrawerComposerSend = useCallback((text: string, mentions?: MentionTarget[]) => {
+    const q = text.trim()
     if (!q || isStreaming) return
     setFollowUpInput('')
     const hasUserMsg = chatMessages.some(m => m.role === 'user')
@@ -762,11 +790,28 @@ export default function StockAnalysisPage() {
       if (debateResult.bear_analysis?.analysis) parts.push(`【看空结论】${debateResult.bear_analysis.analysis.slice(0, 500)}`)
       if (debateResult.quick_analysis?.analysis) parts.push(`【快速分析结论】${debateResult.quick_analysis.analysis.slice(0, 800)}`)
       if (debateResult.final_decision?.rating) parts.push(`【投资经理评级】${debateResult.final_decision.rating}`)
-      handleUserSendMessage(q, undefined, parts.join('\n') || undefined)
+      handleUserSendMessage(q, mentions, parts.join('\n') || undefined)
     } else {
-      handleUserSendMessage(q)
+      handleUserSendMessage(q, mentions)
     }
-  }, [followUpInput, isStreaming, chatMessages, debateResult, handleUserSendMessage])
+  }, [isStreaming, chatMessages, debateResult, handleUserSendMessage])
+
+  // 新建对话：清空消息与结果、取消进行中的流、开启新的会话记录
+  const handleNewConversation = useCallback(() => {
+    if (cancelStreamRef.current) {
+      cancelStreamRef.current()
+      cancelStreamRef.current = null
+    }
+    setIsStreaming(false)
+    setActiveAgent(null)
+    setCurrentRound(null)
+    setChatMessages([])
+    setDebateResult(null)
+    setStreamingContent({ bull: '', bear: '', manager: '', quick: '' })
+    setStreamPhase('')
+    setFollowUpInput('')
+    startSession(stockCode, stockName, debateMode)
+  }, [stockCode, stockName, debateMode, startSession])
 
   // 处理确认搜索
   const handleConfirmSearch = useCallback((plan: any, msgId: string) => {
@@ -1645,6 +1690,7 @@ export default function StockAnalysisPage() {
                   currentRound={currentRound}
                   activeAgent={activeAgent}
                   stockName={stockName}
+                  onNewConversation={handleNewConversation}
                     historySessions={historySessions}
                     onLoadSession={(sessionId) => {
                       const session = loadSession(stockCode, sessionId)
@@ -1931,6 +1977,7 @@ export default function StockAnalysisPage() {
                     currentRound={null}
                     activeAgent={null}
                     stockName={stockName}
+                    onNewConversation={handleNewConversation}
                     historySessions={historySessions}
                     onLoadSession={(sessionId) => {
                       const session = loadSession(stockCode, sessionId)
@@ -2231,6 +2278,7 @@ export default function StockAnalysisPage() {
                 currentRound={null}
                 activeAgent={null}
                 stockName={stockName}
+                onNewConversation={handleNewConversation}
                 historySessions={historySessions}
                 onLoadSession={(sessionId) => {
                   const session = loadSession(stockCode, sessionId)
@@ -2249,17 +2297,16 @@ export default function StockAnalysisPage() {
           {/* 自由提问输入框（实时聊天室自带输入框时隐藏） */}
           {!showChatRoom && (
             <form
-              onSubmit={(e) => { e.preventDefault(); handleDrawerComposerSend() }}
+              onSubmit={(e) => { e.preventDefault(); handleDrawerComposerSend(followUpInput) }}
               className="shrink-0 border-t border-[var(--fh-border)] px-4 py-3"
             >
               <div className="flex items-end gap-2">
-                <textarea
+                <MentionInput
                   value={followUpInput}
-                  onChange={(e) => setFollowUpInput(e.target.value)}
-                  onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); handleDrawerComposerSend() } }}
-                  rows={1}
+                  onChange={setFollowUpInput}
+                  onSubmit={(v, ms) => handleDrawerComposerSend(v, ms)}
                   placeholder={lang === 'zh' ? `向智能体提问关于 ${stockName} 的问题…` : `Ask the agents about ${stockName}…`}
-                  className="max-h-24 min-h-10 flex-1 resize-none rounded-xl border border-[var(--fh-border)] bg-[var(--fh-surface)] px-3 py-2.5 text-sm text-[var(--fh-text)] outline-none placeholder:text-[var(--fh-text-secondary)] focus:border-[var(--fh-accent)]"
+                  disabled={isStreaming}
                 />
                 <button
                   type="submit"

@@ -2,7 +2,7 @@ import React, { useState, useRef, useEffect, useCallback } from 'react'
 import { 
   Send, User, TrendingUp, TrendingDown, Briefcase, 
   Loader2, Bot, History, Trash2, Search, ChevronDown,
-  CheckCircle2, Clock, ListChecks, PlayCircle, XCircle
+  CheckCircle2, Clock, ListChecks, PlayCircle, XCircle, Plus
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import ReactMarkdown from 'react-markdown'
@@ -131,6 +131,7 @@ interface DebateChatRoomProps {
   // 搜索计划相关
   onConfirmSearch?: (plan: SearchPlan, msgId: string) => void
   onCancelSearch?: (msgId: string) => void
+  onNewConversation?: () => void
 }
 
 // 搜索计划展示组件
@@ -316,7 +317,8 @@ const DebateChatRoom: React.FC<DebateChatRoomProps> = ({
   onClearHistory,
   showHistory = true,
   onConfirmSearch,
-  onCancelSearch
+  onCancelSearch,
+  onNewConversation
 }) => {
   const t = useGlobalI18n()
   const ROLE_CONFIG = getRoleConfig(t)
@@ -408,6 +410,17 @@ const DebateChatRoom: React.FC<DebateChatRoomProps> = ({
           </div>
         </div>
         
+        <div className="flex items-center gap-2">
+        {onNewConversation && messages.length > 0 && (
+          <button
+            type="button"
+            onClick={onNewConversation}
+            className="inline-flex items-center gap-1 rounded-full border border-[var(--fh-border)] bg-[var(--fh-surface)] px-3 py-1.5 text-xs text-[var(--fh-text-secondary)] transition-colors hover:border-[var(--fh-accent)] hover:text-[var(--fh-accent)]"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            {t.stockDetail.history === '历史' ? '新建对话' : 'New conversation'}
+          </button>
+        )}
         {/* 轮次指示器 */}
         {currentRound && (
           <div className="flex items-center gap-2 px-3 py-1.5 bg-purple-50 rounded-full">
@@ -429,6 +442,7 @@ const DebateChatRoom: React.FC<DebateChatRoomProps> = ({
             </span>
           </div>
         )}
+      </div>
       </div>
       
       {/* 消息区域 */}
