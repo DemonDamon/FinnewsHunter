@@ -5,6 +5,7 @@
 import logging
 import json
 import asyncio
+import threading
 from datetime import datetime, timedelta
 from typing import List, Optional, Dict, Any, AsyncGenerator
 from fastapi import APIRouter, Depends, HTTPException, Query, Body
@@ -770,43 +771,93 @@ async def generate_debate_stream(
             })
             
         else:
-            # parallel 模式 - 也使用流式，但并行展示
+            # parallel 模式：看多/看空双线程同时流式，经队列交替推送到前端；
+            # 两路完成后投资经理再汇总决策。同步 stream() 跑在各自线程里，
+            # chunk 通过 call_soon_threadsafe 回投 asyncio 队列。
             yield sse_event("phase", {"phase": "parallel_analysis", "message": "Bull/Bear 并行分析中..."})
-            
-            # 由于是并行，我们交替输出
+
+            format_hint = """输出格式要求（Markdown）：
+- 用 ## 分节标题组织（如 ## 核心观点、## 基本面分析、## 估值分析、## 风险提示）
+- 每节先一句话点题，再用简短段落或要点列表展开，避免大段平铺文字
+- 比较数据时使用标准 Markdown 表格（| 列 | 列 | 且含 |---|---| 分隔行），不要用空格对齐文本冒充表格
+- 关键结论用 **加粗** 标注，全文约 600 字以内"""
+
             bull_prompt = f"""你是看多研究员，请从积极角度分析 {stock_name}({stock_code})：
 背景资料: {context[:1500]}
 新闻: {json.dumps([n.get('title', '') for n in news_data[:5]], ensure_ascii=False)}
-请给出完整的看多分析报告。"""
+请给出完整的看多分析报告。
+{format_hint}"""
 
             bear_prompt = f"""你是看空研究员，请从风险角度分析 {stock_name}({stock_code})：
 背景资料: {context[:1500]}
 新闻: {json.dumps([n.get('title', '') for n in news_data[:5]], ensure_ascii=False)}
-请给出完整的看空分析报告。"""
+请给出完整的看空分析报告。
+{format_hint}"""
 
-            # Bull 流式输出
-            yield sse_event("agent", {"agent": "BullResearcher", "role": "看多研究员", "content": "", "is_start": True})
-            bull_analysis = ""
-            for chunk in llm_provider.stream([
-                {"role": "system", "content": "你是一位乐观但理性的股票研究员。"},
-                {"role": "user", "content": bull_prompt}
-            ]):
-                bull_analysis += chunk
-                yield sse_event("agent", {"agent": "BullResearcher", "role": "看多研究员", "content": chunk, "is_chunk": True})
-                await asyncio.sleep(0)
-            yield sse_event("agent", {"agent": "BullResearcher", "role": "看多研究员", "content": "", "is_end": True})
-            
-            # Bear 流式输出
-            yield sse_event("agent", {"agent": "BearResearcher", "role": "看空研究员", "content": "", "is_start": True})
-            bear_analysis = ""
-            for chunk in llm_provider.stream([
-                {"role": "system", "content": "你是一位谨慎的股票研究员。"},
-                {"role": "user", "content": bear_prompt}
-            ]):
-                bear_analysis += chunk
-                yield sse_event("agent", {"agent": "BearResearcher", "role": "看空研究员", "content": chunk, "is_chunk": True})
-                await asyncio.sleep(0)
-            yield sse_event("agent", {"agent": "BearResearcher", "role": "看空研究员", "content": "", "is_end": True})
+            loop = asyncio.get_running_loop()
+            queue: asyncio.Queue = asyncio.Queue()
+            results: Dict[str, str] = {}
+
+            def _produce(agent_name: str, role: str, messages: List[Dict[str, str]], key: str) -> None:
+                text = ""
+
+                def emit(item) -> None:
+                    loop.call_soon_threadsafe(queue.put_nowait, item)
+
+                try:
+                    emit(sse_event("agent", {"agent": agent_name, "role": role, "content": "", "is_start": True}))
+                    for chunk in llm_provider.stream(messages):
+                        text += chunk
+                        emit(sse_event("agent", {"agent": agent_name, "role": role, "content": chunk, "is_chunk": True}))
+                except Exception as exc:
+                    logger.error(f"Parallel debate stream error ({agent_name}): {exc}", exc_info=True)
+                    emit(sse_event("error", {"message": str(exc), "agent": agent_name}))
+                finally:
+                    results[key] = text
+                    emit(sse_event("agent", {"agent": agent_name, "role": role, "content": "", "is_end": True}))
+                    emit(None)
+
+            bull_thread = threading.Thread(
+                target=_produce,
+                args=(
+                    "BullResearcher",
+                    "看多研究员",
+                    [
+                        {"role": "system", "content": "你是一位乐观但理性的股票研究员。"},
+                        {"role": "user", "content": bull_prompt},
+                    ],
+                    "bull",
+                ),
+                daemon=True,
+            )
+            bear_thread = threading.Thread(
+                target=_produce,
+                args=(
+                    "BearResearcher",
+                    "看空研究员",
+                    [
+                        {"role": "system", "content": "你是一位谨慎的股票研究员。"},
+                        {"role": "user", "content": bear_prompt},
+                    ],
+                    "bear",
+                ),
+                daemon=True,
+            )
+            bull_thread.start()
+            bear_thread.start()
+
+            finished = 0
+            while finished < 2:
+                item = await queue.get()
+                if item is None:
+                    finished += 1
+                    continue
+                yield item
+
+            await asyncio.to_thread(bull_thread.join)
+            await asyncio.to_thread(bear_thread.join)
+            bull_analysis = results.get("bull", "")
+            bear_analysis = results.get("bear", "")
             
             # 投资经理决策
             yield sse_event("phase", {"phase": "decision", "message": "投资经理决策中..."})
