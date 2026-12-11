@@ -43,6 +43,8 @@ import {
   Building2,
   StopCircle,
   History,
+  X,
+  ArrowUp,
 } from 'lucide-react'
 import {
   XAxis,
@@ -126,6 +128,22 @@ export default function StockAnalysisPage() {
   const [showKnowledgeGraph, setShowKnowledgeGraph] = useState(
     globalDebateDefaults.show_knowledge_graph
   ) // 是否展示知识图谱
+  // Copilot 坞：右侧辩论面板可收起为右下角圆形浮钮，选择记忆在本地。
+  const [followUpInput, setFollowUpInput] = useState('')
+  const [copilotOpen, setCopilotOpen] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('fh.stock.copilotOpen') !== '0'
+    } catch {
+      return true
+    }
+  })
+  useEffect(() => {
+    try {
+      localStorage.setItem('fh.stock.copilotOpen', copilotOpen ? '1' : '0')
+    } catch {
+      // storage unavailable; keep in-memory state only
+    }
+  }, [copilotOpen])
   
   // 流式辩论状态
   const [isStreaming, setIsStreaming] = useState(false)
@@ -668,7 +686,7 @@ export default function StockAnalysisPage() {
   }, [agentToRole])
 
   // 处理用户发送消息（支持 @ 提及）
-  const handleUserSendMessage = useCallback((content: string, mentions?: MentionTarget[]) => {
+  const handleUserSendMessage = useCallback((content: string, mentions?: MentionTarget[], contextOverride?: string) => {
     // 添加用户消息到聊天
     const userMessage: ChatMessage = {
       id: `user-${Date.now()}`,
@@ -694,7 +712,7 @@ export default function StockAnalysisPage() {
     }
     
     // 构建上下文（从之前的聊天记录中提取）
-    const contextSummary = chatMessages
+    const contextSummary = contextOverride ?? chatMessages
       .filter(m => m.role !== 'system' && m.role !== 'user')
       .slice(-6) // 最近6条消息
       .map(m => `【${roleNames[m.role] || m.role}】${m.content.slice(0, 200)}`)
@@ -723,6 +741,24 @@ export default function StockAnalysisPage() {
     // 保存取消函数
     cancelStreamRef.current = cancel
   }, [stockCode, stockName, chatMessages, handleFollowUpEvent])
+
+  // 抽屉底部输入框发送：并行/快速完成后的首次追问需带上多空结论作为上下文
+  const handleDrawerComposerSend = useCallback(() => {
+    const q = followUpInput.trim()
+    if (!q || isStreaming) return
+    setFollowUpInput('')
+    const hasUserMsg = chatMessages.some(m => m.role === 'user')
+    if (!hasUserMsg && debateResult?.success) {
+      const parts: string[] = []
+      if (debateResult.bull_analysis?.analysis) parts.push(`【看多结论】${debateResult.bull_analysis.analysis.slice(0, 500)}`)
+      if (debateResult.bear_analysis?.analysis) parts.push(`【看空结论】${debateResult.bear_analysis.analysis.slice(0, 500)}`)
+      if (debateResult.quick_analysis?.analysis) parts.push(`【快速分析结论】${debateResult.quick_analysis.analysis.slice(0, 800)}`)
+      if (debateResult.final_decision?.rating) parts.push(`【投资经理评级】${debateResult.final_decision.rating}`)
+      handleUserSendMessage(q, undefined, parts.join('\n') || undefined)
+    } else {
+      handleUserSendMessage(q)
+    }
+  }, [followUpInput, isStreaming, chatMessages, debateResult, handleUserSendMessage])
 
   // 处理确认搜索
   const handleConfirmSearch = useCallback((plan: any, msgId: string) => {
@@ -779,7 +815,8 @@ export default function StockAnalysisPage() {
     toast.info(t.stockDetail.searchCancelled)
   }, [])
 
-  const handleStartDebate = useCallback(() => {
+  const handleStartDebate = useCallback((modeOverride?: 'parallel' | 'realtime_debate' | 'quick_analysis') => {
+    const effectiveMode = typeof modeOverride === 'string' ? modeOverride : debateMode
     // 重置状态
     setDebateResult(null)
     setStreamingContent({ bull: '', bear: '', manager: '', quick: '' })
@@ -791,7 +828,7 @@ export default function StockAnalysisPage() {
     setIsStreaming(true)
     
     // 创建新的辩论会话
-    startSession(stockCode, stockName, debateMode)
+    startSession(stockCode, stockName, effectiveMode)
     
     // 取消之前的流
     if (cancelStreamRef.current) {
@@ -803,7 +840,7 @@ export default function StockAnalysisPage() {
       {
         stock_code: stockCode,
         stock_name: stockName,
-        mode: debateMode as 'parallel' | 'realtime_debate' | 'quick_analysis',
+        mode: effectiveMode as 'parallel' | 'realtime_debate' | 'quick_analysis',
         language: lang,
       },
       handleSSEEvent,
@@ -1094,10 +1131,13 @@ export default function StockAnalysisPage() {
     toast.success(`${t.stockDetail.export}成功`)
   }
 
+  const followUpChatActive = debateMode !== 'realtime_debate' && chatMessages.some(m => m.role === 'user')
+  const showChatRoom = (debateMode === 'realtime_debate' && (isStreaming || (debateResult?.mode === 'realtime_debate' && chatMessages.length > 0))) || followUpChatActive
+
   return (
-    <div className="mx-auto min-h-full max-w-[1360px] space-y-6 bg-[var(--fh-bg)] px-6 py-6 text-[var(--fh-text)] sm:px-8">
+    <div className="mx-auto min-h-full max-w-[1600px] bg-[var(--fh-bg)] px-6 py-6 text-[var(--fh-text)] sm:px-8">
       {/* 顶部标题区 */}
-      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[var(--fh-border)] pb-4">
+      <div className="sticky top-0 z-40 -mt-6 flex flex-wrap items-end justify-between gap-4 border-b border-[var(--fh-border)] bg-[var(--fh-bg)] pb-4 pt-6">
         <div>
           <div className="flex items-center gap-3">
             <h1 className="font-editorial text-2xl font-semibold tracking-tight text-[var(--fh-text)]">
@@ -1140,6 +1180,8 @@ export default function StockAnalysisPage() {
         </div>
       </div>
 
+      <div className="mt-6 grid items-start gap-6">
+        <div className="min-w-0 space-y-6">
       {/* 知识图谱卡片 */}
       {showKnowledgeGraph && knowledgeGraph && knowledgeGraph.graph_exists && (
         <Card className="border-[var(--fh-accent-border)]">
@@ -1457,7 +1499,774 @@ export default function StockAnalysisPage() {
               )}
           </CardContent>
         </Card>
+        </div>
 
+        <aside className={`fixed inset-y-0 right-0 z-50 w-[520px] max-w-[92vw] transition-transform duration-300 ease-out ${copilotOpen ? 'translate-x-0' : 'pointer-events-none translate-x-full'}`} aria-label="智能体辩论" aria-hidden={!copilotOpen}>
+      {/* Bull vs Bear 辩论对话框 */}
+        <div className="flex h-full flex-col border-l border-[var(--fh-border)] bg-[var(--fh-surface)] shadow-[-16px_0_40px_-12px_rgba(15,23,42,0.28)]">
+          {/* 对话框头部 */}
+          <div className="flex items-center justify-between gap-3 border-b border-[var(--fh-border)] px-5 py-4">
+            <div className="flex min-w-0 items-center gap-3">
+              <div className="flex -space-x-2">
+                <div
+                  className="flex h-9 w-9 items-center justify-center rounded-full text-white ring-2 ring-[var(--fh-surface)]"
+                  style={{ backgroundColor: 'var(--fh-up)' }}
+                  title="看多研究员"
+                >
+                  <ThumbsUp className="h-4 w-4" />
+                </div>
+                <div
+                  className="flex h-9 w-9 items-center justify-center rounded-full text-white ring-2 ring-[var(--fh-surface)]"
+                  style={{ backgroundColor: 'var(--fh-down)' }}
+                  title="看空研究员"
+                >
+                  <ThumbsDown className="h-4 w-4" />
+                </div>
+              </div>
+              <div className="min-w-0">
+                <h3 className="font-editorial truncate text-base font-semibold text-[var(--fh-text)]">
+                  {t.stockDetail.bullBear}
+                </h3>
+                <p className="truncate text-xs text-[var(--fh-text-secondary)]">
+                  {t.stockDetail.bullBearDesc}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setCopilotOpen(false)}
+              title={lang === 'zh' ? '收起智能体面板' : 'Collapse agent panel'}
+              aria-label={lang === 'zh' ? '收起智能体面板' : 'Collapse agent panel'}
+              className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-[var(--fh-border)] bg-[var(--fh-surface)] text-[var(--fh-text-secondary)] transition-colors hover:bg-[var(--fh-surface-hover)] hover:text-[var(--fh-text)] focus:outline-none"
+            >
+              <X className="h-[18px] w-[18px]" />
+            </button>
+          </div>
+          {/* 模式与启动控制行 */}
+          <div className="flex flex-wrap items-center gap-3 border-b border-[var(--fh-border)] px-5 py-3">
+            <span className="text-xs font-medium text-[var(--fh-text-secondary)]">
+              {t.stockDetail.analysisMode}:
+            </span>
+            <DebateModeSelector
+              value={debateMode}
+              onChange={setDebateMode}
+              disabled={debateMutation.isPending || isStreaming}
+            />
+            <Button
+              onClick={handleStartDebate}
+              disabled={isStreaming || debateMutation.isPending}
+              className="ml-auto h-9 rounded-lg bg-[var(--fh-ink-panel)] px-4 text-xs font-semibold text-[var(--fh-ink-panel-text)] hover:opacity-90"
+            >
+              {isStreaming || debateMutation.isPending ? (
+                <>
+                  <Loader2 className="mr-2 h-4 w-4 animate-spin text-[var(--fh-accent)]" />
+                  {t.stockDetail.debating}
+                </>
+              ) : (
+                <>
+                  <Swords className="mr-2 h-4 w-4 text-[var(--fh-accent)]" />
+                  {t.stockDetail.startDebate}
+                </>
+              )}
+            </Button>
+          </div>
+          {/* 内容滚动区 */}
+          <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-4">
+          {/* 流式辩论进行中 - 实时显示内容 */}
+          {isStreaming && (
+            <>
+              {/* 阶段指示器 - 仅非聊天室模式显示 */}
+              {debateMode !== 'realtime_debate' && (
+                <div className="flex items-center justify-between mb-4">
+                  <div className="flex items-center gap-2">
+                    <Loader2 className="w-4 h-4 animate-spin text-blue-500" />
+                    <span className="text-sm text-blue-600 font-medium">
+                      {streamPhase === 'start' && (t.stockDetail.history === '历史' ? '正在初始化...' : 'Initializing...')}
+                      {streamPhase === 'data_collection' && (t.stockDetail.history === '历史' ? '📊 数据专员正在搜集资料...' : '📊 Data Collector is gathering materials...')}
+                      {streamPhase === 'analyzing' && `${t.stockDetail.quickAnalysis || 'Quick Analysis'}...`}
+                      {streamPhase === 'parallel_analysis' && `Bull/Bear ${t.stockDetail.parallelAnalysis}...`}
+                      {streamPhase === 'debate' && `${t.stockDetail.realtimeDebate}...`}
+                      {streamPhase === 'decision' && `⚖️ ${t.stockDetail.managerDecision}...`}
+                      {streamPhase === 'complete' && (t.stockDetail.history === '历史' ? '✅ 分析完成' : '✅ Analysis Complete')}
+                    </span>
+                  </div>
+                </div>
+              )}
+
+              {/* 快速分析模式 - 流式显示 */}
+              {debateMode === 'quick_analysis' && (
+                <Card className="border-[var(--fh-border)]">
+                  <CardHeader className="pb-3">
+                    <CardTitle className="flex items-center gap-2 text-blue-700">
+                      <div className={`w-10 h-10 rounded-full bg-blue-100 flex items-center justify-center ${activeAgent === 'QuickAnalyst' ? 'animate-pulse ring-2 ring-blue-400' : ''}`}>
+                        <Activity className="w-5 h-5 text-blue-600" />
+                      </div>
+                      {t.stockDetail.quickAnalysis || 'Quick Analysis'}
+                      {activeAgent === 'QuickAnalyst' && <span className="text-xs bg-blue-200 px-2 py-0.5 rounded animate-pulse">{t.stockDetail.history === '历史' ? '输出中...' : 'Outputting...'}</span>}
+                    </CardTitle>
+                    <CardDescription>
+                      <Bot className="w-3 h-3 inline mr-1" />
+                      QuickAnalyst · {t.stockDetail.quickAnalysis || 'Quick Analysis'}
+                    </CardDescription>
+                  </CardHeader>
+                  <CardContent>
+                    {streamingContent.quick ? (
+                      <div className="fh-markdown max-w-none prose-headings:text-blue-800">
+                        <ReactMarkdown remarkPlugins={[remarkGfm]}>
+                          {streamingContent.quick}
+                        </ReactMarkdown>
+                        {activeAgent === 'QuickAnalyst' && <span className="inline-block w-2 h-4 bg-blue-500 animate-pulse ml-1" />}
+                      </div>
+                    ) : (
+                      <div className="flex flex-col items-center justify-center py-12 text-gray-500">
+                        <Loader2 className="w-10 h-10 animate-spin text-blue-500 mb-4" />
+                        <p className="text-sm font-medium">{t.stockDetail.waitingAnalysis}</p>
+                      </div>
+                    )}
+                  </CardContent>
+                </Card>
+              )}
+
+              {/* 实时辩论模式 - 聊天室界面 */}
+              {debateMode === 'realtime_debate' && (
+                <div className="shrink-0">
+                <DebateChatRoom
+                  messages={chatMessages}
+                  onSendMessage={handleUserSendMessage}
+                  isDebating={isStreaming}
+                  currentRound={currentRound}
+                  activeAgent={activeAgent}
+                  stockName={stockName}
+                    historySessions={historySessions}
+                    onLoadSession={(sessionId) => {
+                      const session = loadSession(stockCode, sessionId)
+                      if (session) {
+                        setChatMessages(session.messages)
+                        toast.success(t.stockDetail.historySessionLoaded)
+                      }
+                    }}
+                    onClearHistory={() => {
+                      clearStockHistory(stockCode)
+                      toast.success(t.stockDetail.allHistoryCleared)
+                    }}
+                    onConfirmSearch={handleConfirmSearch}
+                    onCancelSearch={handleCancelSearch}
+                />
+                </div>
+              )}
+
+              {/* 并行模式 - 分栏显示 */}
+              {debateMode === 'parallel' && (
+                <div className="grid grid-cols-1 gap-4">
+                  {/* 看多观点 - 流式 */}
+                  <Card className={`bg-white/90 border-l-4 border-l-emerald-500 ${activeAgent === 'BullResearcher' ? 'ring-2 ring-emerald-400' : ''}`}>
+                    <CardHeader className="pb-3">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex-1">
+                          <CardTitle className="flex items-center gap-2 text-emerald-700">
+                            <div className={`w-8 h-8 rounded-full bg-emerald-100 flex items-center justify-center ${activeAgent === 'BullResearcher' ? 'animate-pulse' : ''}`}>
+                              <ThumbsUp className="w-4 h-4 text-emerald-600" />
+                            </div>
+                            {t.stockDetail.bullView}
+                            {activeAgent === 'BullResearcher' && <span className="text-xs bg-emerald-200 px-2 py-0.5 rounded animate-pulse">{t.stockDetail.outputting}</span>}
+                          </CardTitle>
+                          <CardDescription>
+                            <Bot className="w-3 h-3 inline mr-1" />
+                            BullResearcher · {t.stockDetail.bullView}
+                          </CardDescription>
+                        </div>
+                        {/* 操作按钮组 */}
+                        {streamingContent.bull && (
+                          <div className="flex items-center gap-1">
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => handleCopyContent(streamingContent.bull, t.stockDetail.bullView)}
+                              className="h-8 px-2"
+                              title={t.stockDetail.copy}
+                            >
+                              <Copy className="w-3.5 h-3.5" />
+                            </Button>
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => handleExportToFile(
+                                streamingContent.bull, 
+                                `${stockName}_${t.stockDetail.bullView}_${new Date().toISOString().slice(0,10)}.md`
+                              )}
+                              className="h-8 px-2"
+                              title={t.stockDetail.export}
+                            >
+                              <FileDown className="w-3.5 h-3.5" />
+                            </Button>
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={handleStartDebate}
+                              disabled={isStreaming}
+                              className="h-8 px-2"
+                              title={t.stockDetail.regenerate}
+                            >
+                              <RefreshCw className="w-3.5 h-3.5" />
+                            </Button>
+                          </div>
+                        )}
+                      </div>
+                    </CardHeader>
+                    <CardContent>
+                      {streamingContent.bull ? (
+                        <div className="fh-markdown max-w-none prose-headings:text-emerald-800 max-h-96 overflow-y-auto">
+                          <ReactMarkdown remarkPlugins={[remarkGfm]}>
+                            {streamingContent.bull}
+                          </ReactMarkdown>
+                          {activeAgent === 'BullResearcher' && <span className="inline-block w-2 h-4 bg-emerald-500 animate-pulse ml-1" />}
+                        </div>
+                      ) : (
+                        <div className="flex flex-col items-center justify-center py-12 text-gray-500">
+                          <Loader2 className="w-8 h-8 animate-spin text-emerald-500 mb-4" />
+                          <p className="text-sm">等待分析...</p>
+                        </div>
+                      )}
+                    </CardContent>
+                  </Card>
+
+                  {/* 看空观点 - 流式 */}
+                  <Card className={`bg-white/90 border-l-4 border-l-rose-500 ${activeAgent === 'BearResearcher' ? 'ring-2 ring-rose-400' : ''}`}>
+                    <CardHeader className="pb-3">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex-1">
+                          <CardTitle className="flex items-center gap-2 text-rose-700">
+                            <div className={`w-8 h-8 rounded-full bg-rose-100 flex items-center justify-center ${activeAgent === 'BearResearcher' ? 'animate-pulse' : ''}`}>
+                              <ThumbsDown className="w-4 h-4 text-rose-600" />
+                            </div>
+                            {t.stockDetail.bearView}
+                            {activeAgent === 'BearResearcher' && <span className="text-xs bg-rose-200 px-2 py-0.5 rounded animate-pulse">{t.stockDetail.outputting}</span>}
+                          </CardTitle>
+                          <CardDescription>
+                            <Bot className="w-3 h-3 inline mr-1" />
+                            BearResearcher · {t.stockDetail.bearView}
+                          </CardDescription>
+                        </div>
+                        {/* 操作按钮组 */}
+                        {streamingContent.bear && (
+                          <div className="flex items-center gap-1">
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => handleCopyContent(streamingContent.bear, t.stockDetail.bearView)}
+                              className="h-8 px-2"
+                              title={t.stockDetail.copy}
+                            >
+                              <Copy className="w-3.5 h-3.5" />
+                            </Button>
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => handleExportToFile(
+                                streamingContent.bear, 
+                                `${stockName}_${t.stockDetail.bearView}_${new Date().toISOString().slice(0,10)}.md`
+                              )}
+                              className="h-8 px-2"
+                              title={t.stockDetail.export}
+                            >
+                              <FileDown className="w-3.5 h-3.5" />
+                            </Button>
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={handleStartDebate}
+                              disabled={isStreaming}
+                              className="h-8 px-2"
+                              title={t.stockDetail.regenerate}
+                            >
+                              <RefreshCw className="w-3.5 h-3.5" />
+                            </Button>
+                          </div>
+                        )}
+                      </div>
+                    </CardHeader>
+                    <CardContent>
+                      {streamingContent.bear ? (
+                        <div className="fh-markdown max-w-none prose-headings:text-rose-800 max-h-96 overflow-y-auto">
+                          <ReactMarkdown remarkPlugins={[remarkGfm]}>
+                            {streamingContent.bear}
+                          </ReactMarkdown>
+                          {activeAgent === 'BearResearcher' && <span className="inline-block w-2 h-4 bg-rose-500 animate-pulse ml-1" />}
+                        </div>
+                      ) : (
+                        <div className="flex flex-col items-center justify-center py-12 text-gray-500">
+                          <Loader2 className="w-8 h-8 animate-spin text-rose-500 mb-4" />
+                          <p className="text-sm">等待分析...</p>
+                        </div>
+                      )}
+                    </CardContent>
+                  </Card>
+
+                  {/* 投资经理决策 - 流式 */}
+                  <Card className={`border-[var(--fh-accent-border)] ${activeAgent === 'InvestmentManager' ? 'ring-2 ring-[var(--fh-accent)]' : ''}`}>
+                    <CardHeader className="pb-3">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex-1">
+                          <CardTitle className="flex items-center gap-2 text-indigo-700">
+                            <div className={`w-10 h-10 rounded-full bg-indigo-100 flex items-center justify-center ${activeAgent === 'InvestmentManager' ? 'animate-pulse' : ''}`}>
+                              <Scale className="w-5 h-5 text-indigo-600" />
+                            </div>
+                            {t.stockDetail.managerDecision}
+                            {activeAgent === 'InvestmentManager' && <span className="text-xs bg-indigo-200 px-2 py-0.5 rounded animate-pulse">{t.stockDetail.deciding}</span>}
+                          </CardTitle>
+                          <CardDescription>
+                            <Bot className="w-3 h-3 inline mr-1" />
+                            InvestmentManager · {t.stockDetail.managerDecision}
+                          </CardDescription>
+                        </div>
+                        {/* 操作按钮组 */}
+                        {streamingContent.manager && (
+                          <div className="flex items-center gap-1">
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => handleCopyContent(streamingContent.manager, t.stockDetail.managerDecision)}
+                              className="h-8 px-2"
+                              title={t.stockDetail.copy}
+                            >
+                              <Copy className="w-3.5 h-3.5" />
+                            </Button>
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => handleExportToFile(
+                                streamingContent.manager, 
+                                `${stockName}_${t.stockDetail.managerDecision}_${new Date().toISOString().slice(0,10)}.md`
+                              )}
+                              className="h-8 px-2"
+                              title={t.stockDetail.export}
+                            >
+                              <FileDown className="w-3.5 h-3.5" />
+                            </Button>
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={handleStartDebate}
+                              disabled={isStreaming}
+                              className="h-8 px-2"
+                              title={t.stockDetail.regenerate}
+                            >
+                              <RefreshCw className="w-3.5 h-3.5" />
+                            </Button>
+                          </div>
+                        )}
+                      </div>
+                    </CardHeader>
+                    <CardContent>
+                      {streamingContent.manager ? (
+                        <div className="fh-markdown max-w-none prose-headings:text-indigo-800">
+                          <ReactMarkdown remarkPlugins={[remarkGfm]}>
+                            {streamingContent.manager}
+                          </ReactMarkdown>
+                          {activeAgent === 'InvestmentManager' && <span className="inline-block w-2 h-4 bg-indigo-500 animate-pulse ml-1" />}
+                        </div>
+                      ) : (
+                        <div className="flex flex-col items-center justify-center py-8 text-gray-500">
+                          <Loader2 className="w-10 h-10 animate-spin text-indigo-500 mb-4" />
+                          <p className="text-sm font-medium">{t.stockDetail.waitingDecision}</p>
+                        </div>
+                      )}
+                    </CardContent>
+                  </Card>
+                </div>
+              )}
+            </>
+          )}
+
+          {/* 辩论结果 */}
+          {!debateMutation.isPending && debateResult && debateResult.success && (
+            <>
+              {/* 快速分析结果 */}
+              {debateMode === 'quick_analysis' && debateResult.mode === 'quick_analysis' && debateResult.quick_analysis && (
+                <Card className="border-[var(--fh-border)]">
+                  <CardHeader>
+                    <CardTitle className="flex items-center gap-2 text-blue-800">
+                      <div className="w-10 h-10 rounded-full bg-blue-100 flex items-center justify-center">
+                        <Activity className="w-5 h-5 text-blue-600" />
+                      </div>
+                      {t.stockDetail.quickAnalysis} {t.stockDetail.result}
+                    </CardTitle>
+                    <CardDescription className="flex items-center gap-4">
+                      <span>
+                        <Bot className="w-3 h-3 inline mr-1" />
+                        QuickAnalyst · {t.stockDetail.quickAnalysis}
+                      </span>
+                      {debateResult.execution_time && (
+                        <span className="text-xs bg-blue-100 px-2 py-0.5 rounded">
+                          {t.stockDetail.executionTime} {debateResult.execution_time.toFixed(1)}s
+                        </span>
+                      )}
+                    </CardDescription>
+                  </CardHeader>
+                  <CardContent>
+                    <div className="fh-markdown max-w-none prose-headings:text-blue-800 prose-headings:font-semibold">
+                      <ReactMarkdown remarkPlugins={[remarkGfm]}>
+                        {debateResult.quick_analysis.analysis || t.stockDetail.analysisComplete}
+                      </ReactMarkdown>
+                    </div>
+                  </CardContent>
+                </Card>
+              )}
+
+              {/* 实时辩论结果 - 显示聊天室 */}
+              {debateMode === 'realtime_debate' && debateResult.mode === 'realtime_debate' && chatMessages.length > 0 && (
+                <div className="space-y-4 xl:shrink-0">
+                  <DebateChatRoom
+                    messages={chatMessages}
+                    onSendMessage={handleUserSendMessage}
+                    isDebating={false}
+                    currentRound={null}
+                    activeAgent={null}
+                    stockName={stockName}
+                    historySessions={historySessions}
+                    onLoadSession={(sessionId) => {
+                      const session = loadSession(stockCode, sessionId)
+                      if (session) {
+                        setChatMessages(session.messages)
+                        toast.success(t.stockDetail.historySessionLoaded)
+                      }
+                    }}
+                    onClearHistory={() => {
+                      clearStockHistory(stockCode)
+                      toast.success(t.stockDetail.allHistoryCleared)
+                    }}
+                    onConfirmSearch={handleConfirmSearch}
+                    onCancelSearch={handleCancelSearch}
+                  />
+                  {/* 投资经理决策摘要 */}
+                  {debateResult.final_decision && (
+                    <Card className="border-[var(--fh-accent-border)]">
+                      <CardHeader>
+                        <CardTitle className="flex items-center gap-2 text-blue-800">
+                          <div className="w-10 h-10 rounded-full bg-blue-100 flex items-center justify-center">
+                            <Scale className="w-5 h-5 text-blue-600" />
+                          </div>
+                          📊 {t.stockDetail.managerDecision}
+                          {debateResult.final_decision?.rating && (
+                            <Badge 
+                              className={`ml-2 ${
+                                debateResult.final_decision.rating === '强烈推荐' || debateResult.final_decision.rating === '推荐' ||
+                                debateResult.final_decision.rating === t.stockDetail.stronglyRec || debateResult.final_decision.rating === t.stockDetail.recommend ||
+                                debateResult.final_decision.rating === 'Strongly Recommend' || debateResult.final_decision.rating === 'Recommend'
+                                  ? 'bg-emerald-500' 
+                                  : debateResult.final_decision.rating === '中性' || debateResult.final_decision.rating === 'Neutral'
+                                  ? 'bg-amber-500'
+                                  : 'bg-rose-500'
+                              }`}
+                            >
+                              {debateResult.final_decision.rating}
+                            </Badge>
+                          )}
+                        </CardTitle>
+                      </CardHeader>
+                    </Card>
+                  )}
+                </div>
+              )}
+
+              {/* 并行分析结果 */}
+              {debateMode === 'parallel' && (debateResult.mode === 'parallel' || !debateResult.mode) && (
+                <div className="grid grid-cols-1 gap-4">
+                  {/* 看多观点 */}
+                  <Card className="bg-white/90 border-l-4 border-l-emerald-500">
+                    <CardHeader className="pb-3">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex-1">
+                          <CardTitle className="flex items-center gap-2 text-emerald-700">
+                            <div className="w-8 h-8 rounded-full bg-emerald-100 flex items-center justify-center">
+                              <ThumbsUp className="w-4 h-4 text-emerald-600" />
+                            </div>
+                            {t.stockDetail.bullView}
+                          </CardTitle>
+                          <CardDescription>
+                            <Bot className="w-3 h-3 inline mr-1" />
+                            {debateResult.bull_analysis?.agent_name || 'BullResearcher'} · {t.stockDetail.bullResearcher}
+                          </CardDescription>
+                        </div>
+                        {/* 操作按钮组 */}
+                        <div className="flex items-center gap-1">
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => handleCopyContent(debateResult.bull_analysis?.analysis || '', t.stockDetail.bullView)}
+                            className="h-8 px-2"
+                            title={t.stockDetail.copy}
+                          >
+                            <Copy className="w-3.5 h-3.5" />
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => handleExportToFile(
+                              debateResult.bull_analysis?.analysis || '', 
+                              `${stockName}_${t.stockDetail.bullView}_${new Date().toISOString().slice(0,10)}.md`
+                            )}
+                            className="h-8 px-2"
+                            title={t.stockDetail.export}
+                          >
+                            <FileDown className="w-3.5 h-3.5" />
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={handleStartDebate}
+                            className="h-8 px-2"
+                            title={t.stockDetail.regenerate}
+                          >
+                            <RefreshCw className="w-3.5 h-3.5" />
+                          </Button>
+                        </div>
+                      </div>
+                    </CardHeader>
+                    <CardContent>
+                      <div className="fh-markdown max-w-none prose-headings:text-emerald-800 prose-headings:font-semibold">
+                        <ReactMarkdown remarkPlugins={[remarkGfm]}>
+                          {debateResult.bull_analysis?.analysis || t.stockDetail.analysisGenerating}
+                        </ReactMarkdown>
+                      </div>
+                    </CardContent>
+                  </Card>
+
+                  {/* 看空观点 */}
+                  <Card className="bg-white/90 border-l-4 border-l-rose-500">
+                    <CardHeader className="pb-3">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex-1">
+                          <CardTitle className="flex items-center gap-2 text-rose-700">
+                            <div className="w-8 h-8 rounded-full bg-rose-100 flex items-center justify-center">
+                              <ThumbsDown className="w-4 h-4 text-rose-600" />
+                            </div>
+                            {t.stockDetail.bearView}
+                          </CardTitle>
+                          <CardDescription>
+                            <Bot className="w-3 h-3 inline mr-1" />
+                            {debateResult.bear_analysis?.agent_name || 'BearResearcher'} · {t.stockDetail.bearResearcher}
+                          </CardDescription>
+                        </div>
+                        {/* 操作按钮组 */}
+                        <div className="flex items-center gap-1">
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => handleCopyContent(debateResult.bear_analysis?.analysis || '', t.stockDetail.bearView)}
+                            className="h-8 px-2"
+                            title={t.stockDetail.copy}
+                          >
+                            <Copy className="w-3.5 h-3.5" />
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => handleExportToFile(
+                              debateResult.bear_analysis?.analysis || '', 
+                              `${stockName}_${t.stockDetail.bearView}_${new Date().toISOString().slice(0,10)}.md`
+                            )}
+                            className="h-8 px-2"
+                            title={t.stockDetail.export}
+                          >
+                            <FileDown className="w-3.5 h-3.5" />
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={handleStartDebate}
+                            className="h-8 px-2"
+                            title={t.stockDetail.regenerate}
+                          >
+                            <RefreshCw className="w-3.5 h-3.5" />
+                          </Button>
+                        </div>
+                      </div>
+                    </CardHeader>
+                    <CardContent>
+                      <div className="fh-markdown max-w-none prose-headings:text-rose-800 prose-headings:font-semibold">
+                        <ReactMarkdown remarkPlugins={[remarkGfm]}>
+                          {debateResult.bear_analysis?.analysis || t.stockDetail.analysisGenerating}
+                        </ReactMarkdown>
+                      </div>
+                    </CardContent>
+                  </Card>
+
+                  {/* 最终决策 */}
+                  <Card className="border-[var(--fh-accent-border)]">
+                    <CardHeader>
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex-1">
+                          <CardTitle className="flex items-center gap-2 text-blue-800">
+                            <div className="w-10 h-10 rounded-full bg-blue-100 flex items-center justify-center">
+                              <Scale className="w-5 h-5 text-blue-600" />
+                            </div>
+                            {t.stockDetail.managerDecision}
+                            {debateResult.final_decision?.rating && (
+                              <Badge 
+                                className={`ml-2 ${
+                                  debateResult.final_decision.rating === '强烈推荐' || debateResult.final_decision.rating === '推荐' ||
+                                  debateResult.final_decision.rating === t.stockDetail.stronglyRec || debateResult.final_decision.rating === t.stockDetail.recommend ||
+                                  debateResult.final_decision.rating === 'Strongly Recommend' || debateResult.final_decision.rating === 'Recommend'
+                                    ? 'bg-emerald-500'
+                                    : debateResult.final_decision.rating === '回避' || debateResult.final_decision.rating === '谨慎' ||
+                                      debateResult.final_decision.rating === t.stockDetail.avoid || debateResult.final_decision.rating === t.stockDetail.caution ||
+                                      debateResult.final_decision.rating === 'Avoid' || debateResult.final_decision.rating === 'Caution'
+                                    ? 'bg-rose-500'
+                                    : 'bg-amber-500'
+                                }`}
+                              >
+                                {debateResult.final_decision.rating}
+                              </Badge>
+                            )}
+                          </CardTitle>
+                          <CardDescription className="flex items-center gap-4">
+                            <span>
+                              <Bot className="w-3 h-3 inline mr-1" />
+                              {debateResult.final_decision?.agent_name || 'InvestmentManager'} · {t.stockDetail.investmentManager}
+                            </span>
+                            {debateResult.execution_time && (
+                              <span className="text-xs bg-blue-100 px-2 py-0.5 rounded">
+                                {t.stockDetail.executionTime} {debateResult.execution_time.toFixed(1)}s
+                              </span>
+                            )}
+                          </CardDescription>
+                        </div>
+                        {/* 操作按钮组 */}
+                        <div className="flex items-center gap-1">
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => handleCopyContent(debateResult.final_decision?.decision || '', t.stockDetail.managerDecision)}
+                            className="h-8 px-2"
+                            title={t.stockDetail.copy}
+                          >
+                            <Copy className="w-3.5 h-3.5" />
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => handleExportToFile(
+                              debateResult.final_decision?.decision || '', 
+                              `${stockName}_${t.stockDetail.managerDecision}_${new Date().toISOString().slice(0,10)}.md`
+                            )}
+                            className="h-8 px-2"
+                            title={t.stockDetail.export}
+                          >
+                            <FileDown className="w-3.5 h-3.5" />
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={handleStartDebate}
+                            className="h-8 px-2"
+                            title={t.stockDetail.regenerate}
+                          >
+                            <RefreshCw className="w-3.5 h-3.5" />
+                          </Button>
+                        </div>
+                      </div>
+                    </CardHeader>
+                    <CardContent>
+                      <div className="fh-markdown max-w-none prose-headings:text-blue-800 prose-headings:font-semibold">
+                        <ReactMarkdown remarkPlugins={[remarkGfm]}>
+                          {debateResult.final_decision?.decision || t.stockDetail.decisionGenerating}
+                        </ReactMarkdown>
+                      </div>
+                    </CardContent>
+                  </Card>
+                </div>
+              )}
+            </>
+          )}
+
+          {/* 辩论失败 */}
+          {debateResult && !debateResult.success && (
+            <Card className="bg-rose-50 border-rose-200">
+              <CardContent className="py-6">
+                <p className="text-rose-700">{t.stockDetail.debateFailed}: {debateResult.error}</p>
+              </CardContent>
+            </Card>
+          )}
+
+          {/* 初始状态：当前选中模式尚无完成结果时显示（旧模式的结果保留在状态里，切回即恢复） */}
+          {(!debateResult || (debateResult.mode ?? 'parallel') !== debateMode) && !debateMutation.isPending && !isStreaming && (
+            <div className="flex flex-col items-center justify-center px-4 py-14 text-center">
+              <Swords className="h-14 w-14 opacity-40" />
+              <p className="mt-4 text-lg font-medium text-[var(--fh-text)]">
+                {lang === 'zh' ? `${stockName}，我们开始分析` : `Let's analyze ${stockName}`}
+              </p>
+              <p className="mx-auto mt-2 max-w-sm text-sm text-[var(--fh-text-secondary)]">
+                {t.stockDetail.debateDesc}
+              </p>
+              <div className="mt-6 flex flex-wrap justify-center gap-2">
+                <button type="button" onClick={() => { setDebateMode('parallel'); handleStartDebate('parallel') }} className="rounded-full border border-[var(--fh-border)] bg-[var(--fh-surface)] px-4 py-2 text-sm text-[var(--fh-text)] transition-colors hover:border-[var(--fh-accent)] hover:text-[var(--fh-accent)]">
+                  {lang === 'zh' ? '并行分析 · 多空同时研判，经理汇总' : 'Parallel · bull vs bear, manager decides'}
+                </button>
+                <button type="button" onClick={() => { setDebateMode('realtime_debate'); handleStartDebate('realtime_debate') }} className="rounded-full border border-[var(--fh-border)] bg-[var(--fh-surface)] px-4 py-2 text-sm text-[var(--fh-text)] transition-colors hover:border-[var(--fh-accent)] hover:text-[var(--fh-accent)]">
+                  {lang === 'zh' ? '实时辩论 · 多轮交锋，可插话追问' : 'Live debate · multi-round, jump in anytime'}
+                </button>
+                <button type="button" onClick={() => { setDebateMode('quick_analysis'); handleStartDebate('quick_analysis') }} className="rounded-full border border-[var(--fh-border)] bg-[var(--fh-surface)] px-4 py-2 text-sm text-[var(--fh-text)] transition-colors hover:border-[var(--fh-accent)] hover:text-[var(--fh-accent)]">
+                  {lang === 'zh' ? '快速分析 · 单个分析师快速结论' : 'Quick analysis · single analyst verdict'}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* 追问对话（并行/快速完成后自由问答） */}
+          {followUpChatActive && (
+            <div ref={(el) => { if (el && followUpChatActive) el.scrollIntoView({ behavior: 'smooth', block: 'nearest' }) }}>
+              <DebateChatRoom
+                messages={chatMessages}
+                onSendMessage={handleUserSendMessage}
+                isDebating={isStreaming}
+                currentRound={null}
+                activeAgent={null}
+                stockName={stockName}
+                historySessions={historySessions}
+                onLoadSession={(sessionId) => {
+                  const session = loadSession(stockCode, sessionId)
+                  if (session) {
+                    setChatMessages(session.messages)
+                    toast.success(t.stockDetail.historySessionLoaded)
+                  }
+                }}
+                onClearHistory={() => clearStockHistory(stockCode)}
+                onConfirmSearch={handleConfirmSearch}
+                onCancelSearch={handleCancelSearch}
+              />
+            </div>
+          )}
+          </div>
+          {/* 自由提问输入框（实时聊天室自带输入框时隐藏） */}
+          {!showChatRoom && (
+            <form
+              onSubmit={(e) => { e.preventDefault(); handleDrawerComposerSend() }}
+              className="shrink-0 border-t border-[var(--fh-border)] px-4 py-3"
+            >
+              <div className="flex items-end gap-2">
+                <textarea
+                  value={followUpInput}
+                  onChange={(e) => setFollowUpInput(e.target.value)}
+                  onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); handleDrawerComposerSend() } }}
+                  rows={1}
+                  placeholder={lang === 'zh' ? `向智能体提问关于 ${stockName} 的问题…` : `Ask the agents about ${stockName}…`}
+                  className="max-h-24 min-h-10 flex-1 resize-none rounded-xl border border-[var(--fh-border)] bg-[var(--fh-surface)] px-3 py-2.5 text-sm text-[var(--fh-text)] outline-none placeholder:text-[var(--fh-text-secondary)] focus:border-[var(--fh-accent)]"
+                />
+                <button
+                  type="submit"
+                  disabled={!followUpInput.trim() || isStreaming}
+                  aria-label={lang === 'zh' ? '发送' : 'Send'}
+                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[var(--fh-ink-panel)] text-[var(--fh-ink-panel-text)] transition-opacity hover:opacity-90 disabled:opacity-40"
+                >
+                  <ArrowUp className="h-5 w-5" />
+                </button>
+              </div>
+            </form>
+          )}
+        </div>
+        </aside>
+        <div className="min-w-0 space-y-6">
       {/* 关联新闻 */}
       <Card className="bg-white/90">
           <CardHeader>
@@ -1764,736 +2573,23 @@ export default function StockAnalysisPage() {
               )}
             </CardContent>
           </Card>
-
-      {/* Bull vs Bear 辩论 */}
-        <div className="space-y-6">
-          {/* 触发辩论按钮 */}
-          <Card className="overflow-hidden">
-            <CardContent className="py-5">
-              <div className="flex flex-col gap-4">
-                <div className="flex flex-wrap items-center justify-between gap-4">
-                  <div className="flex items-center gap-4">
-                    <div className="flex -space-x-2">
-                      <div
-                        className="flex h-11 w-11 items-center justify-center rounded-full text-white ring-2 ring-[var(--fh-surface)]"
-                        style={{ backgroundColor: 'var(--fh-up)' }}
-                        title="看多研究员"
-                      >
-                        <ThumbsUp className="h-5 w-5" />
-                      </div>
-                      <div
-                        className="flex h-11 w-11 items-center justify-center rounded-full text-white ring-2 ring-[var(--fh-surface)]"
-                        style={{ backgroundColor: 'var(--fh-down)' }}
-                        title="看空研究员"
-                      >
-                        <ThumbsDown className="h-5 w-5" />
-                      </div>
-                    </div>
-                    <div>
-                      <h3 className="font-editorial text-lg font-semibold text-[var(--fh-text)]">
-                        {t.stockDetail.bullBear}
-                      </h3>
-                      <p className="mt-0.5 text-xs text-[var(--fh-text-secondary)]">
-                        {t.stockDetail.bullBearDesc}
-                      </p>
-                    </div>
-                  </div>
-                  <Button
-                    onClick={handleStartDebate}
-                    disabled={isStreaming || debateMutation.isPending}
-                    className="h-10 rounded-lg bg-[var(--fh-ink-panel)] px-5 text-xs font-semibold text-[var(--fh-ink-panel-text)] hover:opacity-90"
-                  >
-                    {isStreaming || debateMutation.isPending ? (
-                      <>
-                        <Loader2 className="mr-2 h-4 w-4 animate-spin text-[var(--fh-accent)]" />
-                        {t.stockDetail.debating}
-                      </>
-                    ) : (
-                      <>
-                        <Swords className="mr-2 h-4 w-4 text-[var(--fh-accent)]" />
-                        {t.stockDetail.startDebate}
-                      </>
-                    )}
-                  </Button>
-                </div>
-                {/* 辩论模式选择器 */}
-                <div className="flex flex-wrap items-center gap-3 border-t border-[var(--fh-border)] pt-3.5">
-                  <span className="text-xs font-medium text-[var(--fh-text-secondary)]">
-                    {t.stockDetail.analysisMode}:
-                  </span>
-                  <DebateModeSelector
-                    value={debateMode}
-                    onChange={setDebateMode}
-                    disabled={debateMutation.isPending || isStreaming}
-                  />
-                </div>
-              </div>
-            </CardContent>
-          </Card>
-
-          {/* 流式辩论进行中 - 实时显示内容 */}
-          {isStreaming && (
-            <>
-              {/* 阶段指示器 - 仅非聊天室模式显示 */}
-              {debateMode !== 'realtime_debate' && (
-                <div className="flex items-center justify-between mb-4">
-                  <div className="flex items-center gap-2">
-                    <Loader2 className="w-4 h-4 animate-spin text-blue-500" />
-                    <span className="text-sm text-blue-600 font-medium">
-                      {streamPhase === 'start' && (t.stockDetail.history === '历史' ? '正在初始化...' : 'Initializing...')}
-                      {streamPhase === 'data_collection' && (t.stockDetail.history === '历史' ? '📊 数据专员正在搜集资料...' : '📊 Data Collector is gathering materials...')}
-                      {streamPhase === 'analyzing' && `${t.stockDetail.quickAnalysis || 'Quick Analysis'}...`}
-                      {streamPhase === 'parallel_analysis' && `Bull/Bear ${t.stockDetail.parallelAnalysis}...`}
-                      {streamPhase === 'debate' && `${t.stockDetail.realtimeDebate}...`}
-                      {streamPhase === 'decision' && `⚖️ ${t.stockDetail.managerDecision}...`}
-                      {streamPhase === 'complete' && (t.stockDetail.history === '历史' ? '✅ 分析完成' : '✅ Analysis Complete')}
-                    </span>
-                  </div>
-                </div>
-              )}
-
-              {/* 快速分析模式 - 流式显示 */}
-              {debateMode === 'quick_analysis' && (
-                <Card className="border-[var(--fh-border)]">
-                  <CardHeader className="pb-3">
-                    <CardTitle className="flex items-center gap-2 text-blue-700">
-                      <div className={`w-10 h-10 rounded-full bg-blue-100 flex items-center justify-center ${activeAgent === 'QuickAnalyst' ? 'animate-pulse ring-2 ring-blue-400' : ''}`}>
-                        <Activity className="w-5 h-5 text-blue-600" />
-                      </div>
-                      {t.stockDetail.quickAnalysis || 'Quick Analysis'}
-                      {activeAgent === 'QuickAnalyst' && <span className="text-xs bg-blue-200 px-2 py-0.5 rounded animate-pulse">{t.stockDetail.history === '历史' ? '输出中...' : 'Outputting...'}</span>}
-                    </CardTitle>
-                    <CardDescription>
-                      <Bot className="w-3 h-3 inline mr-1" />
-                      QuickAnalyst · {t.stockDetail.quickAnalysis || 'Quick Analysis'}
-                    </CardDescription>
-                  </CardHeader>
-                  <CardContent>
-                    {streamingContent.quick ? (
-                      <div className="fh-markdown max-w-none prose-headings:text-blue-800">
-                        <ReactMarkdown remarkPlugins={[remarkGfm]}>
-                          {streamingContent.quick}
-                        </ReactMarkdown>
-                        {activeAgent === 'QuickAnalyst' && <span className="inline-block w-2 h-4 bg-blue-500 animate-pulse ml-1" />}
-                      </div>
-                    ) : (
-                      <div className="flex flex-col items-center justify-center py-12 text-gray-500">
-                        <Loader2 className="w-10 h-10 animate-spin text-blue-500 mb-4" />
-                        <p className="text-sm font-medium">{t.stockDetail.waitingAnalysis}</p>
-                      </div>
-                    )}
-                  </CardContent>
-                </Card>
-              )}
-
-              {/* 实时辩论模式 - 聊天室界面 */}
-              {debateMode === 'realtime_debate' && (
-                <DebateChatRoom
-                  messages={chatMessages}
-                  onSendMessage={handleUserSendMessage}
-                  isDebating={isStreaming}
-                  currentRound={currentRound}
-                  activeAgent={activeAgent}
-                  stockName={stockName}
-                    historySessions={historySessions}
-                    onLoadSession={(sessionId) => {
-                      const session = loadSession(stockCode, sessionId)
-                      if (session) {
-                        setChatMessages(session.messages)
-                        toast.success(t.stockDetail.historySessionLoaded)
-                      }
-                    }}
-                    onClearHistory={() => {
-                      clearStockHistory(stockCode)
-                      toast.success(t.stockDetail.allHistoryCleared)
-                    }}
-                    onConfirmSearch={handleConfirmSearch}
-                    onCancelSearch={handleCancelSearch}
-                />
-              )}
-
-              {/* 并行模式 - 分栏显示 */}
-              {debateMode === 'parallel' && (
-                <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-                  {/* 看多观点 - 流式 */}
-                  <Card className={`bg-white/90 border-l-4 border-l-emerald-500 ${activeAgent === 'BullResearcher' ? 'ring-2 ring-emerald-400' : ''}`}>
-                    <CardHeader className="pb-3">
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="flex-1">
-                          <CardTitle className="flex items-center gap-2 text-emerald-700">
-                            <div className={`w-8 h-8 rounded-full bg-emerald-100 flex items-center justify-center ${activeAgent === 'BullResearcher' ? 'animate-pulse' : ''}`}>
-                              <ThumbsUp className="w-4 h-4 text-emerald-600" />
-                            </div>
-                            {t.stockDetail.bullView}
-                            {activeAgent === 'BullResearcher' && <span className="text-xs bg-emerald-200 px-2 py-0.5 rounded animate-pulse">{t.stockDetail.outputting}</span>}
-                          </CardTitle>
-                          <CardDescription>
-                            <Bot className="w-3 h-3 inline mr-1" />
-                            BullResearcher · {t.stockDetail.bullView}
-                          </CardDescription>
-                        </div>
-                        {/* 操作按钮组 */}
-                        {streamingContent.bull && (
-                          <div className="flex items-center gap-1">
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              onClick={() => handleCopyContent(streamingContent.bull, t.stockDetail.bullView)}
-                              className="h-8 px-2"
-                              title={t.stockDetail.copy}
-                            >
-                              <Copy className="w-3.5 h-3.5" />
-                            </Button>
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              onClick={() => handleExportToFile(
-                                streamingContent.bull, 
-                                `${stockName}_${t.stockDetail.bullView}_${new Date().toISOString().slice(0,10)}.md`
-                              )}
-                              className="h-8 px-2"
-                              title={t.stockDetail.export}
-                            >
-                              <FileDown className="w-3.5 h-3.5" />
-                            </Button>
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              onClick={handleStartDebate}
-                              disabled={isStreaming}
-                              className="h-8 px-2"
-                              title={t.stockDetail.regenerate}
-                            >
-                              <RefreshCw className="w-3.5 h-3.5" />
-                            </Button>
-                          </div>
-                        )}
-                      </div>
-                    </CardHeader>
-                    <CardContent>
-                      {streamingContent.bull ? (
-                        <div className="fh-markdown max-w-none prose-headings:text-emerald-800 max-h-96 overflow-y-auto">
-                          <ReactMarkdown remarkPlugins={[remarkGfm]}>
-                            {streamingContent.bull}
-                          </ReactMarkdown>
-                          {activeAgent === 'BullResearcher' && <span className="inline-block w-2 h-4 bg-emerald-500 animate-pulse ml-1" />}
-                        </div>
-                      ) : (
-                        <div className="flex flex-col items-center justify-center py-12 text-gray-500">
-                          <Loader2 className="w-8 h-8 animate-spin text-emerald-500 mb-4" />
-                          <p className="text-sm">等待分析...</p>
-                        </div>
-                      )}
-                    </CardContent>
-                  </Card>
-
-                  {/* 看空观点 - 流式 */}
-                  <Card className={`bg-white/90 border-l-4 border-l-rose-500 ${activeAgent === 'BearResearcher' ? 'ring-2 ring-rose-400' : ''}`}>
-                    <CardHeader className="pb-3">
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="flex-1">
-                          <CardTitle className="flex items-center gap-2 text-rose-700">
-                            <div className={`w-8 h-8 rounded-full bg-rose-100 flex items-center justify-center ${activeAgent === 'BearResearcher' ? 'animate-pulse' : ''}`}>
-                              <ThumbsDown className="w-4 h-4 text-rose-600" />
-                            </div>
-                            {t.stockDetail.bearView}
-                            {activeAgent === 'BearResearcher' && <span className="text-xs bg-rose-200 px-2 py-0.5 rounded animate-pulse">{t.stockDetail.outputting}</span>}
-                          </CardTitle>
-                          <CardDescription>
-                            <Bot className="w-3 h-3 inline mr-1" />
-                            BearResearcher · {t.stockDetail.bearView}
-                          </CardDescription>
-                        </div>
-                        {/* 操作按钮组 */}
-                        {streamingContent.bear && (
-                          <div className="flex items-center gap-1">
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              onClick={() => handleCopyContent(streamingContent.bear, t.stockDetail.bearView)}
-                              className="h-8 px-2"
-                              title={t.stockDetail.copy}
-                            >
-                              <Copy className="w-3.5 h-3.5" />
-                            </Button>
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              onClick={() => handleExportToFile(
-                                streamingContent.bear, 
-                                `${stockName}_${t.stockDetail.bearView}_${new Date().toISOString().slice(0,10)}.md`
-                              )}
-                              className="h-8 px-2"
-                              title={t.stockDetail.export}
-                            >
-                              <FileDown className="w-3.5 h-3.5" />
-                            </Button>
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              onClick={handleStartDebate}
-                              disabled={isStreaming}
-                              className="h-8 px-2"
-                              title={t.stockDetail.regenerate}
-                            >
-                              <RefreshCw className="w-3.5 h-3.5" />
-                            </Button>
-                          </div>
-                        )}
-                      </div>
-                    </CardHeader>
-                    <CardContent>
-                      {streamingContent.bear ? (
-                        <div className="fh-markdown max-w-none prose-headings:text-rose-800 max-h-96 overflow-y-auto">
-                          <ReactMarkdown remarkPlugins={[remarkGfm]}>
-                            {streamingContent.bear}
-                          </ReactMarkdown>
-                          {activeAgent === 'BearResearcher' && <span className="inline-block w-2 h-4 bg-rose-500 animate-pulse ml-1" />}
-                        </div>
-                      ) : (
-                        <div className="flex flex-col items-center justify-center py-12 text-gray-500">
-                          <Loader2 className="w-8 h-8 animate-spin text-rose-500 mb-4" />
-                          <p className="text-sm">等待分析...</p>
-                        </div>
-                      )}
-                    </CardContent>
-                  </Card>
-
-                  {/* 投资经理决策 - 流式 */}
-                  <Card className={`lg:col-span-2 border-[var(--fh-accent-border)] ${activeAgent === 'InvestmentManager' ? 'ring-2 ring-[var(--fh-accent)]' : ''}`}>
-                    <CardHeader className="pb-3">
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="flex-1">
-                          <CardTitle className="flex items-center gap-2 text-indigo-700">
-                            <div className={`w-10 h-10 rounded-full bg-indigo-100 flex items-center justify-center ${activeAgent === 'InvestmentManager' ? 'animate-pulse' : ''}`}>
-                              <Scale className="w-5 h-5 text-indigo-600" />
-                            </div>
-                            {t.stockDetail.managerDecision}
-                            {activeAgent === 'InvestmentManager' && <span className="text-xs bg-indigo-200 px-2 py-0.5 rounded animate-pulse">{t.stockDetail.deciding}</span>}
-                          </CardTitle>
-                          <CardDescription>
-                            <Bot className="w-3 h-3 inline mr-1" />
-                            InvestmentManager · {t.stockDetail.managerDecision}
-                          </CardDescription>
-                        </div>
-                        {/* 操作按钮组 */}
-                        {streamingContent.manager && (
-                          <div className="flex items-center gap-1">
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              onClick={() => handleCopyContent(streamingContent.manager, t.stockDetail.managerDecision)}
-                              className="h-8 px-2"
-                              title={t.stockDetail.copy}
-                            >
-                              <Copy className="w-3.5 h-3.5" />
-                            </Button>
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              onClick={() => handleExportToFile(
-                                streamingContent.manager, 
-                                `${stockName}_${t.stockDetail.managerDecision}_${new Date().toISOString().slice(0,10)}.md`
-                              )}
-                              className="h-8 px-2"
-                              title={t.stockDetail.export}
-                            >
-                              <FileDown className="w-3.5 h-3.5" />
-                            </Button>
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              onClick={handleStartDebate}
-                              disabled={isStreaming}
-                              className="h-8 px-2"
-                              title={t.stockDetail.regenerate}
-                            >
-                              <RefreshCw className="w-3.5 h-3.5" />
-                            </Button>
-                          </div>
-                        )}
-                      </div>
-                    </CardHeader>
-                    <CardContent>
-                      {streamingContent.manager ? (
-                        <div className="fh-markdown max-w-none prose-headings:text-indigo-800">
-                          <ReactMarkdown remarkPlugins={[remarkGfm]}>
-                            {streamingContent.manager}
-                          </ReactMarkdown>
-                          {activeAgent === 'InvestmentManager' && <span className="inline-block w-2 h-4 bg-indigo-500 animate-pulse ml-1" />}
-                        </div>
-                      ) : (
-                        <div className="flex flex-col items-center justify-center py-8 text-gray-500">
-                          <Loader2 className="w-10 h-10 animate-spin text-indigo-500 mb-4" />
-                          <p className="text-sm font-medium">{t.stockDetail.waitingDecision}</p>
-                        </div>
-                      )}
-                    </CardContent>
-                  </Card>
-                </div>
-              )}
-            </>
-          )}
-
-          {/* 辩论结果 */}
-          {!debateMutation.isPending && debateResult && debateResult.success && (
-            <>
-              {/* 快速分析结果 */}
-              {debateMode === 'quick_analysis' && debateResult.mode === 'quick_analysis' && debateResult.quick_analysis && (
-                <Card className="border-[var(--fh-border)]">
-                  <CardHeader>
-                    <CardTitle className="flex items-center gap-2 text-blue-800">
-                      <div className="w-10 h-10 rounded-full bg-blue-100 flex items-center justify-center">
-                        <Activity className="w-5 h-5 text-blue-600" />
-                      </div>
-                      {t.stockDetail.quickAnalysis} {t.stockDetail.result}
-                    </CardTitle>
-                    <CardDescription className="flex items-center gap-4">
-                      <span>
-                        <Bot className="w-3 h-3 inline mr-1" />
-                        QuickAnalyst · {t.stockDetail.quickAnalysis}
-                      </span>
-                      {debateResult.execution_time && (
-                        <span className="text-xs bg-blue-100 px-2 py-0.5 rounded">
-                          {t.stockDetail.executionTime} {debateResult.execution_time.toFixed(1)}s
-                        </span>
-                      )}
-                    </CardDescription>
-                  </CardHeader>
-                  <CardContent>
-                    <div className="fh-markdown max-w-none prose-headings:text-blue-800 prose-headings:font-semibold">
-                      <ReactMarkdown remarkPlugins={[remarkGfm]}>
-                        {debateResult.quick_analysis.analysis || t.stockDetail.analysisComplete}
-                      </ReactMarkdown>
-                    </div>
-                  </CardContent>
-                </Card>
-              )}
-
-              {/* 实时辩论结果 - 显示聊天室 */}
-              {debateMode === 'realtime_debate' && debateResult.mode === 'realtime_debate' && chatMessages.length > 0 && (
-                <div className="space-y-4">
-                  <DebateChatRoom
-                    messages={chatMessages}
-                    onSendMessage={handleUserSendMessage}
-                    isDebating={false}
-                    currentRound={null}
-                    activeAgent={null}
-                    stockName={stockName}
-                    historySessions={historySessions}
-                    onLoadSession={(sessionId) => {
-                      const session = loadSession(stockCode, sessionId)
-                      if (session) {
-                        setChatMessages(session.messages)
-                        toast.success(t.stockDetail.historySessionLoaded)
-                      }
-                    }}
-                    onClearHistory={() => {
-                      clearStockHistory(stockCode)
-                      toast.success(t.stockDetail.allHistoryCleared)
-                    }}
-                    onConfirmSearch={handleConfirmSearch}
-                    onCancelSearch={handleCancelSearch}
-                  />
-                  {/* 投资经理决策摘要 */}
-                  {debateResult.final_decision && (
-                    <Card className="border-[var(--fh-accent-border)]">
-                      <CardHeader>
-                        <CardTitle className="flex items-center gap-2 text-blue-800">
-                          <div className="w-10 h-10 rounded-full bg-blue-100 flex items-center justify-center">
-                            <Scale className="w-5 h-5 text-blue-600" />
-                          </div>
-                          📊 {t.stockDetail.managerDecision}
-                          {debateResult.final_decision?.rating && (
-                            <Badge 
-                              className={`ml-2 ${
-                                debateResult.final_decision.rating === '强烈推荐' || debateResult.final_decision.rating === '推荐' ||
-                                debateResult.final_decision.rating === t.stockDetail.stronglyRec || debateResult.final_decision.rating === t.stockDetail.recommend ||
-                                debateResult.final_decision.rating === 'Strongly Recommend' || debateResult.final_decision.rating === 'Recommend'
-                                  ? 'bg-emerald-500' 
-                                  : debateResult.final_decision.rating === '中性' || debateResult.final_decision.rating === 'Neutral'
-                                  ? 'bg-amber-500'
-                                  : 'bg-rose-500'
-                              }`}
-                            >
-                              {debateResult.final_decision.rating}
-                            </Badge>
-                          )}
-                        </CardTitle>
-                      </CardHeader>
-                    </Card>
-                  )}
-                </div>
-              )}
-
-              {/* 并行分析结果 */}
-              {debateMode === 'parallel' && (debateResult.mode === 'parallel' || !debateResult.mode) && (
-                <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-                  {/* 看多观点 */}
-                  <Card className="bg-white/90 border-l-4 border-l-emerald-500">
-                    <CardHeader className="pb-3">
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="flex-1">
-                          <CardTitle className="flex items-center gap-2 text-emerald-700">
-                            <div className="w-8 h-8 rounded-full bg-emerald-100 flex items-center justify-center">
-                              <ThumbsUp className="w-4 h-4 text-emerald-600" />
-                            </div>
-                            {t.stockDetail.bullView}
-                          </CardTitle>
-                          <CardDescription>
-                            <Bot className="w-3 h-3 inline mr-1" />
-                            {debateResult.bull_analysis?.agent_name || 'BullResearcher'} · {t.stockDetail.bullResearcher}
-                          </CardDescription>
-                        </div>
-                        {/* 操作按钮组 */}
-                        <div className="flex items-center gap-1">
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={() => handleCopyContent(debateResult.bull_analysis?.analysis || '', t.stockDetail.bullView)}
-                            className="h-8 px-2"
-                            title={t.stockDetail.copy}
-                          >
-                            <Copy className="w-3.5 h-3.5" />
-                          </Button>
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={() => handleExportToFile(
-                              debateResult.bull_analysis?.analysis || '', 
-                              `${stockName}_${t.stockDetail.bullView}_${new Date().toISOString().slice(0,10)}.md`
-                            )}
-                            className="h-8 px-2"
-                            title={t.stockDetail.export}
-                          >
-                            <FileDown className="w-3.5 h-3.5" />
-                          </Button>
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={handleStartDebate}
-                            className="h-8 px-2"
-                            title={t.stockDetail.regenerate}
-                          >
-                            <RefreshCw className="w-3.5 h-3.5" />
-                          </Button>
-                        </div>
-                      </div>
-                    </CardHeader>
-                    <CardContent>
-                      <div className="fh-markdown max-w-none prose-headings:text-emerald-800 prose-headings:font-semibold">
-                        <ReactMarkdown remarkPlugins={[remarkGfm]}>
-                          {debateResult.bull_analysis?.analysis || t.stockDetail.analysisGenerating}
-                        </ReactMarkdown>
-                      </div>
-                    </CardContent>
-                  </Card>
-
-                  {/* 看空观点 */}
-                  <Card className="bg-white/90 border-l-4 border-l-rose-500">
-                    <CardHeader className="pb-3">
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="flex-1">
-                          <CardTitle className="flex items-center gap-2 text-rose-700">
-                            <div className="w-8 h-8 rounded-full bg-rose-100 flex items-center justify-center">
-                              <ThumbsDown className="w-4 h-4 text-rose-600" />
-                            </div>
-                            {t.stockDetail.bearView}
-                          </CardTitle>
-                          <CardDescription>
-                            <Bot className="w-3 h-3 inline mr-1" />
-                            {debateResult.bear_analysis?.agent_name || 'BearResearcher'} · {t.stockDetail.bearResearcher}
-                          </CardDescription>
-                        </div>
-                        {/* 操作按钮组 */}
-                        <div className="flex items-center gap-1">
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={() => handleCopyContent(debateResult.bear_analysis?.analysis || '', t.stockDetail.bearView)}
-                            className="h-8 px-2"
-                            title={t.stockDetail.copy}
-                          >
-                            <Copy className="w-3.5 h-3.5" />
-                          </Button>
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={() => handleExportToFile(
-                              debateResult.bear_analysis?.analysis || '', 
-                              `${stockName}_${t.stockDetail.bearView}_${new Date().toISOString().slice(0,10)}.md`
-                            )}
-                            className="h-8 px-2"
-                            title={t.stockDetail.export}
-                          >
-                            <FileDown className="w-3.5 h-3.5" />
-                          </Button>
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={handleStartDebate}
-                            className="h-8 px-2"
-                            title={t.stockDetail.regenerate}
-                          >
-                            <RefreshCw className="w-3.5 h-3.5" />
-                          </Button>
-                        </div>
-                      </div>
-                    </CardHeader>
-                    <CardContent>
-                      <div className="fh-markdown max-w-none prose-headings:text-rose-800 prose-headings:font-semibold">
-                        <ReactMarkdown remarkPlugins={[remarkGfm]}>
-                          {debateResult.bear_analysis?.analysis || t.stockDetail.analysisGenerating}
-                        </ReactMarkdown>
-                      </div>
-                    </CardContent>
-                  </Card>
-
-                  {/* 最终决策 */}
-                  <Card className="lg:col-span-2 border-[var(--fh-accent-border)]">
-                    <CardHeader>
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="flex-1">
-                          <CardTitle className="flex items-center gap-2 text-blue-800">
-                            <div className="w-10 h-10 rounded-full bg-blue-100 flex items-center justify-center">
-                              <Scale className="w-5 h-5 text-blue-600" />
-                            </div>
-                            {t.stockDetail.managerDecision}
-                            {debateResult.final_decision?.rating && (
-                              <Badge 
-                                className={`ml-2 ${
-                                  debateResult.final_decision.rating === '强烈推荐' || debateResult.final_decision.rating === '推荐' ||
-                                  debateResult.final_decision.rating === t.stockDetail.stronglyRec || debateResult.final_decision.rating === t.stockDetail.recommend ||
-                                  debateResult.final_decision.rating === 'Strongly Recommend' || debateResult.final_decision.rating === 'Recommend'
-                                    ? 'bg-emerald-500'
-                                    : debateResult.final_decision.rating === '回避' || debateResult.final_decision.rating === '谨慎' ||
-                                      debateResult.final_decision.rating === t.stockDetail.avoid || debateResult.final_decision.rating === t.stockDetail.caution ||
-                                      debateResult.final_decision.rating === 'Avoid' || debateResult.final_decision.rating === 'Caution'
-                                    ? 'bg-rose-500'
-                                    : 'bg-amber-500'
-                                }`}
-                              >
-                                {debateResult.final_decision.rating}
-                              </Badge>
-                            )}
-                          </CardTitle>
-                          <CardDescription className="flex items-center gap-4">
-                            <span>
-                              <Bot className="w-3 h-3 inline mr-1" />
-                              {debateResult.final_decision?.agent_name || 'InvestmentManager'} · {t.stockDetail.investmentManager}
-                            </span>
-                            {debateResult.execution_time && (
-                              <span className="text-xs bg-blue-100 px-2 py-0.5 rounded">
-                                {t.stockDetail.executionTime} {debateResult.execution_time.toFixed(1)}s
-                              </span>
-                            )}
-                          </CardDescription>
-                        </div>
-                        {/* 操作按钮组 */}
-                        <div className="flex items-center gap-1">
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={() => handleCopyContent(debateResult.final_decision?.decision || '', t.stockDetail.managerDecision)}
-                            className="h-8 px-2"
-                            title={t.stockDetail.copy}
-                          >
-                            <Copy className="w-3.5 h-3.5" />
-                          </Button>
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={() => handleExportToFile(
-                              debateResult.final_decision?.decision || '', 
-                              `${stockName}_${t.stockDetail.managerDecision}_${new Date().toISOString().slice(0,10)}.md`
-                            )}
-                            className="h-8 px-2"
-                            title={t.stockDetail.export}
-                          >
-                            <FileDown className="w-3.5 h-3.5" />
-                          </Button>
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={handleStartDebate}
-                            className="h-8 px-2"
-                            title={t.stockDetail.regenerate}
-                          >
-                            <RefreshCw className="w-3.5 h-3.5" />
-                          </Button>
-                        </div>
-                      </div>
-                    </CardHeader>
-                    <CardContent>
-                      <div className="fh-markdown max-w-none prose-headings:text-blue-800 prose-headings:font-semibold">
-                        <ReactMarkdown remarkPlugins={[remarkGfm]}>
-                          {debateResult.final_decision?.decision || t.stockDetail.decisionGenerating}
-                        </ReactMarkdown>
-                      </div>
-                    </CardContent>
-                  </Card>
-                </div>
-              )}
-            </>
-          )}
-
-          {/* 辩论失败 */}
-          {debateResult && !debateResult.success && (
-            <Card className="bg-rose-50 border-rose-200">
-              <CardContent className="py-6">
-                <p className="text-rose-700">{t.stockDetail.debateFailed}: {debateResult.error}</p>
-              </CardContent>
-            </Card>
-          )}
-
-          {/* 初始状态：当前选中模式尚无完成结果时显示（旧模式的结果保留在状态里，切回即恢复） */}
-          {(!debateResult || (debateResult.mode ?? 'parallel') !== debateMode) && !debateMutation.isPending && !isStreaming && (
-            <Card className="bg-gray-50">
-              <CardContent className="py-12 text-center text-gray-500">
-                <Swords className="w-16 h-16 mx-auto opacity-50 mb-4" />
-                <p className="text-lg">
-                  {debateMode === 'realtime_debate'
-                    ? lang === 'zh'
-                      ? '点击"开始辩论"进入实时辩论'
-                      : 'Click "Start Debate" for a live debate'
-                    : debateMode === 'quick_analysis'
-                      ? lang === 'zh'
-                        ? '点击"开始辩论"生成快速研判'
-                        : 'Click "Start Debate" for a quick verdict'
-                      : t.stockDetail.clickDebate}
-                </p>
-                <p className="mx-auto mt-2 max-w-xl text-sm">
-                  {debateMode === 'realtime_debate'
-                    ? t.stockDetail.realtimeDebateDesc
-                    : debateMode === 'quick_analysis'
-                      ? t.stockDetail.quickAnalysisDesc
-                      : t.stockDetail.debateDesc}
-                </p>
-                {debateMode === 'realtime_debate' && (
-                  <p className="mt-3 text-xs">
-                    {lang === 'zh'
-                      ? '数据专员先搜集资料，多空多轮交锋由投资经理主持收敛，进行中可随时插话追问。'
-                      : 'A data collector gathers material first; bull and bear alternate rounds under the manager, and you can interject anytime.'}
-                  </p>
-                )}
-                {debateMode === 'quick_analysis' && (
-                  <p className="mt-3 text-xs">
-                    {lang === 'zh'
-                      ? '仅调用单个分析师，跳过多空对决，最快给出结论、评级与风险提示。'
-                      : 'A single analyst only — skips the bull/bear face-off for the fastest verdict.'}
-                  </p>
-                )}
-                {debateMode === 'parallel' && (
-                  <p className="mt-3 text-xs">
-                    {lang === 'zh'
-                      ? '看多与看空同时流式输出，投资经理在两者完成后汇总决策。'
-                      : 'Bull and bear stream side by side; the manager decides after both finish.'}
-                  </p>
-                )}
-              </CardContent>
-            </Card>
-          )}
         </div>
+      </div>
+
+      {/* Copilot 常驻浮钮：收起时在右下角为机器人图标，展开时让位到面板左侧变为关闭图标 */}
+      <button
+        type="button"
+        onClick={() => setCopilotOpen((v) => !v)}
+        title={copilotOpen ? (lang === 'zh' ? '收起智能体面板' : 'Collapse agent panel') : (lang === 'zh' ? '展开智能体辩论' : 'Open agent debate panel')}
+        aria-label={copilotOpen ? (lang === 'zh' ? '收起智能体面板' : 'Collapse agent panel') : (lang === 'zh' ? '展开智能体辩论' : 'Open agent debate panel')}
+        aria-expanded={copilotOpen}
+        className={`fixed bottom-6 z-[60] flex h-14 w-14 items-center justify-center rounded-full bg-[var(--fh-ink-panel)] text-[var(--fh-ink-panel-text)] shadow-xl transition-all hover:scale-105 focus:outline-none ${copilotOpen ? 'right-[calc(92vw+12px)] md:right-[532px]' : 'right-6'}`}
+      >
+        {copilotOpen ? <X className="h-6 w-6" /> : <Bot className="h-6 w-6" />}
+        {isStreaming && (
+          <span className="absolute right-0.5 top-0.5 h-3.5 w-3.5 animate-pulse rounded-full bg-[var(--fh-accent)] ring-2 ring-[var(--fh-surface)]" />
+        )}
+      </button>
 
       {/* 新闻详情抽屉 */}
       <NewsDetailDrawer
