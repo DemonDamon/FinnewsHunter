@@ -1824,7 +1824,7 @@ export default function StockAnalysisPage() {
                   <DebateModeSelector
                     value={debateMode}
                     onChange={setDebateMode}
-                    disabled={debateMutation.isPending}
+                    disabled={debateMutation.isPending || isStreaming}
                   />
                 </div>
               </div>
@@ -2139,7 +2139,7 @@ export default function StockAnalysisPage() {
           {!debateMutation.isPending && debateResult && debateResult.success && (
             <>
               {/* 快速分析结果 */}
-              {debateResult.mode === 'quick_analysis' && debateResult.quick_analysis && (
+              {debateMode === 'quick_analysis' && debateResult.mode === 'quick_analysis' && debateResult.quick_analysis && (
                 <Card className="border-[var(--fh-border)]">
                   <CardHeader>
                     <CardTitle className="flex items-center gap-2 text-blue-800">
@@ -2171,7 +2171,7 @@ export default function StockAnalysisPage() {
               )}
 
               {/* 实时辩论结果 - 显示聊天室 */}
-              {debateResult.mode === 'realtime_debate' && chatMessages.length > 0 && (
+              {debateMode === 'realtime_debate' && debateResult.mode === 'realtime_debate' && chatMessages.length > 0 && (
                 <div className="space-y-4">
                   <DebateChatRoom
                     messages={chatMessages}
@@ -2227,7 +2227,7 @@ export default function StockAnalysisPage() {
               )}
 
               {/* 并行分析结果 */}
-              {(debateResult.mode === 'parallel' || !debateResult.mode) && (
+              {debateMode === 'parallel' && (debateResult.mode === 'parallel' || !debateResult.mode) && (
                 <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
                   {/* 看多观点 */}
                   <Card className="bg-white/90 border-l-4 border-l-emerald-500">
@@ -2446,15 +2446,50 @@ export default function StockAnalysisPage() {
             </Card>
           )}
 
-          {/* 初始状态 */}
-          {!debateResult && !debateMutation.isPending && (
+          {/* 初始状态：当前选中模式尚无完成结果时显示（旧模式的结果保留在状态里，切回即恢复） */}
+          {(!debateResult || (debateResult.mode ?? 'parallel') !== debateMode) && !debateMutation.isPending && !isStreaming && (
             <Card className="bg-gray-50">
               <CardContent className="py-12 text-center text-gray-500">
                 <Swords className="w-16 h-16 mx-auto opacity-50 mb-4" />
-                <p className="text-lg">{t.stockDetail.clickDebate}</p>
-                <p className="text-sm mt-2">
-                  {t.stockDetail.debateDesc}
+                <p className="text-lg">
+                  {debateMode === 'realtime_debate'
+                    ? lang === 'zh'
+                      ? '点击"开始辩论"进入实时辩论'
+                      : 'Click "Start Debate" for a live debate'
+                    : debateMode === 'quick_analysis'
+                      ? lang === 'zh'
+                        ? '点击"开始辩论"生成快速研判'
+                        : 'Click "Start Debate" for a quick verdict'
+                      : t.stockDetail.clickDebate}
                 </p>
+                <p className="mx-auto mt-2 max-w-xl text-sm">
+                  {debateMode === 'realtime_debate'
+                    ? t.stockDetail.realtimeDebateDesc
+                    : debateMode === 'quick_analysis'
+                      ? t.stockDetail.quickAnalysisDesc
+                      : t.stockDetail.debateDesc}
+                </p>
+                {debateMode === 'realtime_debate' && (
+                  <p className="mt-3 text-xs">
+                    {lang === 'zh'
+                      ? '数据专员先搜集资料，多空多轮交锋由投资经理主持收敛，进行中可随时插话追问。'
+                      : 'A data collector gathers material first; bull and bear alternate rounds under the manager, and you can interject anytime.'}
+                  </p>
+                )}
+                {debateMode === 'quick_analysis' && (
+                  <p className="mt-3 text-xs">
+                    {lang === 'zh'
+                      ? '仅调用单个分析师，跳过多空对决，最快给出结论、评级与风险提示。'
+                      : 'A single analyst only — skips the bull/bear face-off for the fastest verdict.'}
+                  </p>
+                )}
+                {debateMode === 'parallel' && (
+                  <p className="mt-3 text-xs">
+                    {lang === 'zh'
+                      ? '看多与看空同时流式输出，投资经理在两者完成后汇总决策。'
+                      : 'Bull and bear stream side by side; the manager decides after both finish.'}
+                  </p>
+                )}
               </CardContent>
             </Card>
           )}
