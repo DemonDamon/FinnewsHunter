@@ -12,6 +12,7 @@ import {
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { llmApi } from '@/lib/api-client'
+import GlobalAgentDrawer from '@/components/GlobalAgentDrawer'
 import { NewsToolbarProvider, useNewsToolbar } from '@/context/NewsToolbarContext'
 import { useLanguageStore, useGlobalI18n } from '@/store/useLanguageStore'
 import { useSettingsStore } from '@/store/useSettingsStore'
@@ -195,6 +196,7 @@ function MainLayoutInner() {
           </main>
         </div>
       </div>
+      <GlobalAgentDrawer />
     </div>
   )
 }

@@ -1,0 +1,518 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { useLocation, useNavigate } from 'react-router-dom'
+import { useQueryClient } from '@tanstack/react-query'
+import {
+  Bot,
+  X,
+  Plus,
+  ArrowUp,
+  Loader2,
+  CheckCircle2,
+  XCircle,
+  ChevronRight,
+  Swords,
+} from 'lucide-react'
+import ReactMarkdown from 'react-markdown'
+import remarkGfm from 'remark-gfm'
+import { cn } from '@/lib/utils'
+import { llmApi } from '@/lib/api-client'
+import { useAppearanceMode, useThemePreference, applyThemePreference, type ThemePreference } from '@/theme/appearance'
+import { useLanguageStore } from '@/store/useLanguageStore'
+
+const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000/api/v1'
+
+type AgentAction =
+  | { type: 'set_theme'; mode: ThemePreference }
+  | { type: 'navigate'; path: string }
+  | { type: 'open_stock'; code: string }
+  | { type: 'update_settings'; patch: Record<string, Record<string, unknown>> }
+  | { type: 'reload_page' }
+
+interface ActionResult {
+  label: string
+  ok: boolean
+}
+
+interface UiMessage {
+  id: string
+  role: 'user' | 'assistant'
+  content: string
+  streaming?: boolean
+  durationMs?: number
+  actionResults?: ActionResult[]
+  createdAt: Date
+}
+
+interface SettingsSummary {
+  default_provider?: string
+  default_model?: string
+  temperature?: number
+  debate_default_mode?: string
+  crawl_auto_refresh_seconds?: number
+  available_providers?: string[]
+}
+
+function pageLabel(pathname: string, zh: boolean): string {
+  if (pathname === '/') return zh ? '今日市场情报' : 'Market Brief'
+  if (pathname.startsWith('/news')) return zh ? '新闻流' : 'News'
+  if (pathname.startsWith('/stock/')) return zh ? '个股分析' : 'Stock Analysis'
+  if (pathname.startsWith('/stock')) return zh ? '个股搜索' : 'Stock Search'
+  if (pathname.startsWith('/agents')) return zh ? '智能体监控' : 'Agent Monitor'
+  if (pathname.startsWith('/tasks')) return zh ? '任务管理' : 'Tasks'
+  if (pathname.startsWith('/alpha-mining')) return 'Alpha Mining'
+  if (pathname.startsWith('/settings')) return zh ? '设置' : 'Settings'
+  return pathname
+}
+
+export default function GlobalAgentDrawer() {
+  const location = useLocation()
+  const navigate = useNavigate()
+  const queryClient = useQueryClient()
+  const { lang } = useLanguageStore()
+  const zh = lang === 'zh'
+  const appearanceMode = useAppearanceMode()
+  const [themePref, setThemePref] = useThemePreference()
+
+  const [open, setOpen] = useState(false)
+  const [messages, setMessages] = useState<UiMessage[]>([])
+  const [input, setInput] = useState('')
+  const [sending, setSending] = useState(false)
+  const [settingsSummary, setSettingsSummary] = useState<SettingsSummary | null>(null)
+
+  const messagesRef = useRef<UiMessage[]>([])
+  const abortRef = useRef<AbortController | null>(null)
+  const sendingRef = useRef(false)
+  const scrollRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    messagesRef.current = messages
+  }, [messages])
+
+  useEffect(() => {
+    const el = scrollRef.current
+    if (el) el.scrollTop = el.scrollHeight
+  }, [messages])
+
+  const isStockPage = location.pathname.startsWith('/stock/')
+
+  const refreshSettingsSummary = useCallback(async () => {
+    try {
+      const view = (await llmApi.getSettings()) as unknown as Record<string, any>
+      const inf = view?.inference ?? {}
+      setSettingsSummary({
+        default_provider: inf.default_provider,
+        default_model: inf.default_model,
+        temperature: inf.temperature,
+        debate_default_mode: view?.debate?.default_mode,
+        crawl_auto_refresh_seconds: view?.crawl?.auto_refresh_seconds,
+        available_providers: view?.providers ? Object.keys(view.providers) : undefined,
+      })
+    } catch {
+      setSettingsSummary(null)
+    }
+  }, [])
+
+  useEffect(() => {
+    if (open) void refreshSettingsSummary()
+  }, [open, refreshSettingsSummary])
+
+  const buildContext = useCallback(async () => {
+    const stockMatch = location.pathname.match(/^\/stock\/(.+)$/)
+    return {
+      route: location.pathname,
+      page: pageLabel(location.pathname, zh),
+      stockCode: stockMatch?.[1] ?? null,
+      appearanceMode,
+      themePreference: themePref,
+      language: lang,
+      settings: settingsSummary,
+    }
+  }, [location.pathname, appearanceMode, themePref, lang, settingsSummary, zh])
+
+  const executeAction = useCallback(
+    async (action: AgentAction): Promise<ActionResult> => {
+      try {
+        switch (action.type) {
+          case 'set_theme': {
+            applyThemePreference(action.mode)
+            const label =
+              action.mode === 'dark'
+                ? zh ? '已切换到深色主题' : 'Switched to dark theme'
+                : action.mode === 'light'
+                  ? zh ? '已切换到浅色主题' : 'Switched to light theme'
+                  : zh ? '已切换为跟随系统' : 'Now following system theme'
+            return { ok: true, label }
+          }
+          case 'navigate':
+            navigate(action.path)
+            return { ok: true, label: zh ? `已打开：${action.path}` : `Opened ${action.path}` }
+          case 'open_stock':
+            navigate(`/stock/${action.code}`)
+            return { ok: true, label: zh ? `已打开 ${action.code} 个股分析` : `Opened stock ${action.code}` }
+          case 'reload_page':
+            window.setTimeout(() => window.location.reload(), 800)
+            return { ok: true, label: zh ? '页面即将刷新' : 'Reloading page' }
+          case 'update_settings': {
+            const view = (await llmApi.getSettings()) as unknown as Record<string, any>
+            const flat: string[] = []
+            for (const [section, kv] of Object.entries(action.patch)) {
+              view[section] = { ...(view[section] ?? {}), ...kv }
+              for (const [k, v] of Object.entries(kv)) flat.push(`${section}.${k} = ${String(v)}`)
+            }
+            await llmApi.updateSettings(view as never)
+            await queryClient.invalidateQueries()
+            await refreshSettingsSummary()
+            return { ok: true, label: `${zh ? '设置已更新' : 'Settings updated'}：${flat.join('，')}` }
+          }
+        }
+      } catch (error) {
+        return { ok: false, label: `${zh ? '执行失败' : 'Failed'}：${String((error as Error)?.message || error).slice(0, 60)}` }
+      }
+    },
+    [navigate, queryClient, refreshSettingsSummary, zh],
+  )
+
+  const send = useCallback(
+    async (rawText: string) => {
+      const text = rawText.trim()
+      if (!text || sendingRef.current) return
+      const asstId = `a-${Date.now()}`
+      setMessages(prev => [
+        ...prev,
+        { id: `u-${Date.now()}`, role: 'user', content: text, createdAt: new Date() },
+        { id: asstId, role: 'assistant', content: '', streaming: true, createdAt: new Date() },
+      ])
+      setInput('')
+      setSending(true)
+      sendingRef.current = true
+      const startedAt = Date.now()
+      const controller = new AbortController()
+      abortRef.current = controller
+
+      const failMessage = (detail: string) => {
+        console.error('Meta agent failed:', detail)
+        const friendly = /do request failed|InternalServerError|upstream|litellm/i.test(detail)
+          ? zh ? '回复失败：模型服务暂时不可用，请稍后重试。' : 'Reply failed: model service unavailable, please retry.'
+          : `${zh ? '回复失败' : 'Reply failed'}：${detail.slice(0, 120)}`
+        setMessages(prev =>
+          prev.map(m => (m.id === asstId ? { ...m, streaming: false, content: m.content || `⚠️ ${friendly}` } : m)),
+        )
+      }
+
+      try {
+        const context = await buildContext()
+        const history = messagesRef.current
+          .filter(m => !m.streaming && m.content)
+          .slice(-10)
+          .map(m => ({ role: m.role, content: m.content }))
+        const resp = await fetch(`${API_BASE_URL}/agents/meta-agent/chat`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ message: text, context, history }),
+          signal: controller.signal,
+        })
+        if (!resp.ok || !resp.body) throw new Error(`HTTP ${resp.status}`)
+        const reader = resp.body.getReader()
+        const decoder = new TextDecoder()
+        let buffer = ''
+        let currentEvent = ''
+        let currentData = ''
+        let pendingActions: AgentAction[] = []
+        let streamError: string | null = null
+
+        const handleSse = (eventType: string, data: any) => {
+          if (eventType === 'chunk' && typeof data?.content === 'string') {
+            const delta: string = data.content
+            setMessages(prev => prev.map(m => (m.id === asstId ? { ...m, content: m.content + delta } : m)))
+          } else if (eventType === 'actions' && Array.isArray(data?.actions)) {
+            pendingActions = data.actions as AgentAction[]
+          } else if (eventType === 'error') {
+            streamError = String(data?.message || '回复失败')
+          }
+        }
+
+        for (;;) {
+          const { done, value } = await reader.read()
+          if (done) break
+          buffer += decoder.decode(value, { stream: true })
+          const lines = buffer.split('\n')
+          buffer = lines.pop() || ''
+          for (const line of lines) {
+            if (line.startsWith('event: ')) {
+              currentEvent = line.slice(7).trim()
+            } else if (line.startsWith('data: ')) {
+              currentData = line.slice(6)
+            } else if (line === '' && currentEvent && currentData) {
+              try {
+                handleSse(currentEvent, JSON.parse(currentData))
+              } catch {
+                /* ignore malformed event */
+              }
+              currentEvent = ''
+              currentData = ''
+            }
+          }
+        }
+
+        if (streamError) throw new Error(streamError)
+
+        const results: ActionResult[] = []
+        for (const action of pendingActions) {
+          results.push(await executeAction(action))
+        }
+        setMessages(prev =>
+          prev.map(m =>
+            m.id === asstId
+              ? { ...m, streaming: false, durationMs: Date.now() - startedAt, actionResults: results.length ? results : undefined }
+              : m,
+          ),
+        )
+      } catch (error) {
+        if ((error as Error)?.name !== 'AbortError') {
+          failMessage(String((error as Error)?.message || error))
+        }
+      } finally {
+        setSending(false)
+        sendingRef.current = false
+        if (abortRef.current === controller) abortRef.current = null
+      }
+    },
+    [buildContext, executeAction, zh],
+  )
+
+  const handleNewConversation = useCallback(() => {
+    abortRef.current?.abort()
+    abortRef.current = null
+    sendingRef.current = false
+    setSending(false)
+    setMessages([])
+    setInput('')
+  }, [])
+
+  const suggestions = zh
+    ? ['把界面切换到深色主题', '把默认模型换成 deepseek-v4.1-flash', '打开贵州茅台的个股分析', '跳转到设置页看看']
+    : ['Switch to dark theme', 'Change default model to deepseek-v4.1-flash', 'Open Kweichow Moutai analysis', 'Go to settings']
+
+  const timeLabel = (d: Date) =>
+    d.toLocaleTimeString(zh ? 'zh-CN' : 'en-US', { hour: '2-digit', minute: '2-digit' })
+
+  return (
+    <>
+      {/* 全局智能体浮钮：个股页叠在辩论浮钮上方，避免双钮重叠 */}
+      <button
+        type="button"
+        onClick={() => setOpen(v => !v)}
+        title={zh ? '全局助手' : 'Global assistant'}
+        aria-label={zh ? '打开全局助手' : 'Open global assistant'}
+        aria-expanded={open}
+        className={cn(
+          'fixed right-6 z-[60] flex h-14 w-14 items-center justify-center rounded-full bg-[var(--fh-ink-panel)] text-[var(--fh-ink-panel-text)] shadow-xl transition-all hover:scale-105 focus:outline-none',
+          isStockPage ? 'bottom-24' : 'bottom-6',
+          open && 'right-[calc(92vw+12px)] md:right-[532px]',
+        )}
+      >
+        {open ? <X className="h-6 w-6" /> : <Bot className="h-6 w-6" />}
+        {sending && (
+          <span className="absolute right-0.5 top-0.5 h-3.5 w-3.5 animate-pulse rounded-full bg-[var(--fh-accent)] ring-2 ring-[var(--fh-surface)]" />
+        )}
+      </button>
+
+      <aside
+        className={cn(
+          'fixed inset-y-0 right-0 z-50 w-[520px] max-w-[92vw] transition-transform duration-300 ease-out',
+          open ? 'translate-x-0' : 'pointer-events-none translate-x-full',
+        )}
+        aria-label={zh ? '全局助手' : 'Global assistant'}
+        aria-hidden={!open}
+      >
+        <div className="flex h-full flex-col border-l border-[var(--fh-border)] bg-[var(--fh-surface)] shadow-[-16px_0_40px_-12px_rgba(15,23,42,0.28)]">
+          {/* 头部 */}
+          <div className="flex items-center justify-between gap-2 border-b border-[var(--fh-border)] bg-[var(--fh-surface-muted)]/60 px-4 py-2.5">
+            <div className="flex min-w-0 items-center gap-2">
+              <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[var(--fh-ink-panel)] text-[var(--fh-ink-panel-text)]">
+                <Bot className="h-4 w-4" />
+              </div>
+              <nav className="flex min-w-0 items-center gap-1 text-[13px]">
+                <span className="shrink-0 text-[var(--fh-text-secondary)]">FinnewsHunter</span>
+                <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[var(--fh-text-secondary)]" />
+                <span className="truncate font-medium text-[var(--fh-text)]">{zh ? '全局助手' : 'Meta Agent'}</span>
+              </nav>
+            </div>
+            <div className="flex shrink-0 items-center gap-1">
+              {messages.length > 0 && (
+                <button
+                  type="button"
+                  onClick={handleNewConversation}
+                  title={zh ? '新建对话' : 'New conversation'}
+                  aria-label={zh ? '新建对话' : 'New conversation'}
+                  className="inline-flex h-8 items-center gap-1 rounded-md px-2 text-xs text-[var(--fh-text-secondary)] transition-colors hover:bg-[var(--fh-surface-hover)] hover:text-[var(--fh-text)] focus:outline-none"
+                >
+                  <Plus className="h-4 w-4" />
+                  {zh ? '新建对话' : 'New'}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setOpen(false)}
+                title={zh ? '收起全局助手' : 'Collapse'}
+                aria-label={zh ? '收起全局助手' : 'Collapse'}
+                className="inline-flex h-8 w-8 items-center justify-center rounded-md text-[var(--fh-text-secondary)] transition-colors hover:bg-[var(--fh-surface-hover)] hover:text-[var(--fh-text)] focus:outline-none"
+              >
+                <X className="h-[18px] w-[18px]" />
+              </button>
+            </div>
+          </div>
+
+          {/* 消息滚动区 */}
+          <div ref={scrollRef} className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-4">
+            {messages.length === 0 ? (
+              <div className="flex flex-col items-center justify-center px-4 py-14 text-center">
+                <Bot className="h-12 w-12 opacity-40" />
+                <p className="mt-4 text-lg font-medium text-[var(--fh-text)]">
+                  {zh ? '你好，我是全局助手' : 'Hi, I am the Meta Agent'}
+                </p>
+                <p className="mx-auto mt-2 max-w-sm text-sm text-[var(--fh-text-secondary)]">
+                  {zh
+                    ? '我能感知你所在的页面，并直接帮你改设置、切主题、跳转页面、打开个股分析。'
+                    : 'I can see your current page and change settings, themes, navigation and stock pages for you.'}
+                </p>
+                <div className="mt-6 flex flex-wrap justify-center gap-2">
+                  {suggestions.map(text => (
+                    <button
+                      key={text}
+                      type="button"
+                      onClick={() => void send(text)}
+                      className="rounded-full border border-[var(--fh-border)] bg-[var(--fh-surface)] px-4 py-2 text-sm text-[var(--fh-text)] transition-colors hover:border-[var(--fh-accent)] hover:text-[var(--fh-accent)]"
+                    >
+                      {text}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ) : (
+              messages.map(message =>
+                message.role === 'user' ? (
+                  <div key={message.id} className="flex flex-row-reverse gap-2">
+                    <div className="flex max-w-[75%] flex-col items-end">
+                      <div className="mb-1 flex items-center gap-2 text-xs">
+                        <span className="text-[var(--fh-text-secondary)] opacity-70">{timeLabel(message.createdAt)}</span>
+                        <span className="font-medium text-[var(--fh-text-secondary)]">{zh ? '我' : 'Me'}</span>
+                      </div>
+                      <div className="rounded-2xl rounded-tr-sm border border-[var(--fh-border)] bg-[var(--fh-surface-muted)] px-4 py-2.5 text-sm text-[var(--fh-text)] shadow-sm">
+                        {message.content}
+                      </div>
+                    </div>
+                  </div>
+                ) : (
+                  <div key={message.id} className="flex gap-2">
+                    <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--fh-ink-panel)] text-[var(--fh-ink-panel-text)] shadow-sm">
+                      <Bot className="h-4 w-4" />
+                    </div>
+                    <div className="flex min-w-0 flex-col items-start">
+                      <div className="mb-1 flex items-center gap-2 text-xs">
+                        <span className="font-medium text-[var(--fh-text-secondary)]">{zh ? '全局助手' : 'Meta Agent'}</span>
+                        <span className="text-[var(--fh-text-secondary)] opacity-70">{timeLabel(message.createdAt)}</span>
+                      </div>
+                      <div className="max-w-full rounded-2xl rounded-tl-sm border border-[var(--fh-border)] bg-[var(--fh-surface)] px-4 py-2.5 text-sm text-[var(--fh-text)] shadow-sm">
+                        {message.content ? (
+                          <div className="fh-markdown max-w-none">
+                            <ReactMarkdown remarkPlugins={[remarkGfm]}>{message.content}</ReactMarkdown>
+                            {message.streaming && (
+                              <span className="ml-1 inline-block h-4 w-2 animate-pulse rounded-sm bg-current opacity-70 align-middle" />
+                            )}
+                          </div>
+                        ) : (
+                          <div className="flex items-center gap-2 text-[var(--fh-text-secondary)]">
+                            <Loader2 className="h-4 w-4 animate-spin" />
+                            <span className="text-sm">{zh ? '思考中…' : 'Thinking…'}</span>
+                          </div>
+                        )}
+                      </div>
+                      {message.actionResults && message.actionResults.length > 0 && (
+                        <div className="mt-1.5 flex flex-wrap gap-1.5">
+                          {message.actionResults.map((r, i) => (
+                            <span
+                              key={i}
+                              className={cn(
+                                'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px]',
+                                r.ok
+                                  ? 'border-[var(--fh-accent-border)] bg-[var(--fh-accent-soft)] text-[var(--fh-accent)]'
+                                  : 'border-rose-200 bg-rose-50 text-rose-600',
+                              )}
+                            >
+                              {r.ok ? <CheckCircle2 className="h-3 w-3" /> : <XCircle className="h-3 w-3" />}
+                              {r.label}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                      {message.durationMs != null && !message.streaming && (
+                        <div className="mt-1 flex items-center gap-1 text-[11px] text-[var(--fh-text-secondary)]">
+                          <CheckCircle2 className="h-3 w-3 text-emerald-500" />
+                          {(message.durationMs / 1000).toFixed(1)}s
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                ),
+              )
+            )}
+          </div>
+
+          {/* 输入框（盒子式 composer） */}
+          <form
+            onSubmit={e => {
+              e.preventDefault()
+              void send(input)
+            }}
+            className="shrink-0 px-4 pb-2 pt-3"
+          >
+            <div className="rounded-2xl border border-[var(--fh-border)] bg-[var(--fh-surface)] shadow-sm transition-colors focus-within:border-[var(--fh-accent)]">
+              <div className="px-3 pt-2.5">
+                <input
+                  type="text"
+                  value={input}
+                  onChange={e => setInput(e.target.value)}
+                  placeholder={zh ? '问任何事，或让我改设置/切主题/跳页面…' : 'Ask anything, or ask me to change settings / theme / page…'}
+                  disabled={sending}
+                  className="w-full bg-transparent px-1 py-1 text-sm text-[var(--fh-text)] outline-none transition-opacity placeholder:text-[var(--fh-text-secondary)] disabled:opacity-50"
+                />
+              </div>
+              <div className="flex items-center justify-between gap-2 px-3 pb-2 pt-0.5">
+                <span className="flex min-w-0 items-center gap-1 text-[11px] text-[var(--fh-text-secondary)]">
+                  <Swords className="h-3.5 w-3.5 shrink-0" />
+                  <span className="truncate">{zh ? 'Enter 发送 · 全页面可用' : 'Enter to send · works on every page'}</span>
+                </span>
+                <button
+                  type="submit"
+                  disabled={!input.trim() || sending}
+                  aria-label={zh ? '发送' : 'Send'}
+                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--fh-ink-panel)] text-[var(--fh-ink-panel-text)] transition-opacity hover:opacity-90 disabled:opacity-40"
+                >
+                  {sending ? <Loader2 className="h-4 w-4 animate-spin" /> : <ArrowUp className="h-4 w-4" />}
+                </button>
+              </div>
+            </div>
+          </form>
+
+          {/* 状态条 */}
+          <div className="flex items-center justify-between gap-3 border-t border-[var(--fh-border)] px-4 py-1.5 text-[11px] text-[var(--fh-text-secondary)]">
+            <span className="truncate">{pageLabel(location.pathname, zh)}</span>
+            {sending ? (
+              <span className="flex shrink-0 items-center gap-1.5">
+                <Loader2 className="h-3 w-3 animate-spin" />
+                {zh ? '处理中' : 'Working'}
+              </span>
+            ) : (
+              <span className="shrink-0 truncate">
+                {settingsSummary?.default_provider && settingsSummary?.default_model
+                  ? `${settingsSummary.default_provider} · ${settingsSummary.default_model}`
+                  : '—'}
+              </span>
+            )}
+          </div>
+        </div>
+      </aside>
+    </>
+  )
+}
