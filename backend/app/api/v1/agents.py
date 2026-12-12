@@ -1156,6 +1156,210 @@ async def debate_followup(request: FollowUpRequest):
     )
 
 
+# ============ 全局智能体（Meta Agent）============
+
+class MetaAgentMessage(BaseModel):
+    """全局助手对话历史条目"""
+    role: str
+    content: str
+
+
+class MetaAgentChatRequest(BaseModel):
+    """全局助手请求：message + 前端上下文快照 + 近期历史"""
+    message: str = Field(..., min_length=1, max_length=4000)
+    context: Optional[Dict[str, Any]] = None
+    history: Optional[List[MetaAgentMessage]] = None
+
+
+_META_AGENT_SYSTEM = """你是 FinnewsHunter 的全局智能体（Meta Agent），一个 agent-first 金融资讯系统的顶层助手。
+你能感知用户当前页面与应用状态（见下方上下文 JSON），并能通过结构化动作直接改变系统：切换界面主题、跳转页面、打开个股分析、修改运行设置。
+
+应用页面：
+- / 今日市场情报首页
+- /news 新闻流
+- /stock 个股搜索
+- /stock/:code 个股分析（如 /stock/SH600519）
+- /agents 智能体监控
+- /tasks 任务管理
+- /alpha-mining Alpha 因子挖掘
+- /settings 设置
+
+你回复的末尾可以附加一个 agent-actions 代码块来执行动作（最多 3 个），格式：
+```agent-actions
+[{"type": "set_theme", "mode": "dark"}]
+```
+
+可用动作：
+- {"type": "navigate", "path": "/settings"} 跳转到应用页面（path 必须是上列页面之一）
+- {"type": "open_stock", "code": "SH600519"} 打开个股分析页（代码带 SH/SZ 前缀）
+- {"type": "set_theme", "mode": "dark"} 切换界面深浅色（mode 取 light / dark / system，system 表示跟随系统）
+- {"type": "update_settings", "patch": {"inference.default_model": "deepseek-v4.1-flash"}} 修改运行设置。patch 的键只能是：
+  inference.default_provider（厂商 id）、inference.default_model（模型名）、
+  inference.temperature（0~2 的数字）、inference.max_tokens（正整数）、
+  debate.default_mode（parallel / realtime_debate / quick_analysis）、
+  debate.max_rounds（1~10 的整数）、crawl.auto_refresh_seconds（>=10 的秒数）
+- {"type": "reload_page"} 刷新当前页面
+
+规则：
+- 只有用户明确要求改变状态时才发出动作；闲聊或咨询类问题不要发动作。
+- 发出动作时，在正文里用一句话说明你将要做什么。
+- 上下文 JSON 里没有的数据不要编造；可以说明你当前能看到哪些信息、建议用户去哪个页面查看。
+- 回答简洁，用中文（除非上下文 language 为 en）。
+"""
+
+_META_SETTINGS_PATHS = {
+    "inference.default_provider",
+    "inference.default_model",
+    "inference.temperature",
+    "inference.max_tokens",
+    "debate.default_mode",
+    "debate.max_rounds",
+    "crawl.auto_refresh_seconds",
+}
+
+_META_NAVIGABLE_PREFIXES = ("/news", "/stock", "/agents", "/tasks", "/alpha-mining", "/settings")
+
+
+def _sanitize_meta_settings_patch(patch: Any) -> Dict[str, Any]:
+    """把 {"section.key": value} 扁平 patch 白名单清洗为嵌套 dict。"""
+    if not isinstance(patch, dict):
+        return {}
+    clean: Dict[str, Any] = {}
+    for path, value in patch.items():
+        if path not in _META_SETTINGS_PATHS:
+            continue
+        section, key = path.split(".", 1)
+        try:
+            if path == "inference.temperature":
+                value = float(value)
+                if not 0 <= value <= 2:
+                    continue
+            elif path == "inference.max_tokens":
+                value = int(value)
+                if value <= 0:
+                    continue
+            elif path == "debate.max_rounds":
+                value = int(value)
+                if not 1 <= value <= 10:
+                    continue
+            elif path == "crawl.auto_refresh_seconds":
+                value = int(value)
+                if value < 10:
+                    continue
+            elif path == "debate.default_mode":
+                if value not in ("parallel", "realtime_debate", "quick_analysis"):
+                    continue
+            else:  # default_provider / default_model：非空字符串
+                value = str(value).strip()
+                if not value or len(value) > 80:
+                    continue
+        except (TypeError, ValueError):
+            continue
+        clean.setdefault(section, {})[key] = value
+    return clean
+
+
+def _validate_meta_actions(raw: Any) -> List[Dict[str, Any]]:
+    if isinstance(raw, dict):
+        raw = raw.get("actions", [])
+    if not isinstance(raw, list):
+        return []
+    out: List[Dict[str, Any]] = []
+    for item in raw[:3]:
+        if not isinstance(item, dict):
+            continue
+        kind = item.get("type")
+        if kind == "navigate":
+            path = str(item.get("path", "")).strip()
+            if path == "/" or path.startswith(_META_NAVIGABLE_PREFIXES):
+                if not path.startswith("//"):
+                    out.append({"type": kind, "path": path[:200]})
+        elif kind == "open_stock":
+            code = str(item.get("code", "")).strip().upper()
+            if code and len(code) <= 20:
+                out.append({"type": kind, "code": code})
+        elif kind == "set_theme":
+            mode = item.get("mode")
+            if mode in ("light", "dark", "system"):
+                out.append({"type": kind, "mode": mode})
+        elif kind == "update_settings":
+            patch = _sanitize_meta_settings_patch(item.get("patch"))
+            if patch:
+                out.append({"type": kind, "patch": patch})
+        elif kind == "reload_page":
+            out.append({"type": kind})
+    return out
+
+
+async def generate_meta_agent_stream(
+    message: str,
+    context: Optional[Dict[str, Any]],
+    history: Optional[List[MetaAgentMessage]],
+    llm_provider,
+) -> AsyncGenerator[str, None]:
+    """全局助手流式回复；正文增量输出，末尾 agent-actions 块被拦截解析为独立 actions 事件。"""
+    def sse_event(event_type: str, data: Dict) -> str:
+        return f"event: {event_type}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
+
+    yield sse_event("start", {})
+
+    system = _META_AGENT_SYSTEM + "\n\n当前上下文（JSON）：\n" + json.dumps(context or {}, ensure_ascii=False)[:3000]
+    messages: List[Dict[str, str]] = [{"role": "system", "content": system}]
+    for item in (history or [])[-10:]:
+        if item.role in ("user", "assistant") and item.content:
+            messages.append({"role": item.role, "content": item.content[:1500]})
+    messages.append({"role": "user", "content": message})
+
+    marker = "```agent-actions"
+    full = ""
+    emitted = 0
+    try:
+        for chunk in llm_provider.stream(messages):
+            full += chunk
+            if marker in full:
+                visible = full.split(marker)[0]
+            else:
+                # 留出尾部安全区，避免 agent-actions 标记被拆在两个 chunk 里漏检
+                visible = full[: max(emitted, len(full) - 20)] if len(full) > 20 else ""
+            if len(visible) > emitted:
+                yield sse_event("chunk", {"content": visible[emitted:]})
+                emitted = len(visible)
+            await asyncio.sleep(0)
+
+        visible_end = full.split(marker)[0] if marker in full else full
+        if len(visible_end) > emitted:
+            yield sse_event("chunk", {"content": visible_end[emitted:]})
+
+        actions: List[Dict[str, Any]] = []
+        if marker in full:
+            block = full.split(marker, 1)[1].split("```")[0].strip()
+            try:
+                actions = _validate_meta_actions(json.loads(block))
+            except Exception:
+                actions = []
+        if actions:
+            yield sse_event("actions", {"actions": actions})
+        yield sse_event("complete", {"success": True})
+    except Exception as e:
+        logger.error(f"Meta agent error: {e}", exc_info=True)
+        yield sse_event("error", {"message": str(e)})
+
+
+@router.post("/meta-agent/chat")
+async def meta_agent_chat(request: MetaAgentChatRequest):
+    """全局助手对话（SSE）：模型回复以 chunk 增量下发，结构化动作以 actions 事件下发。"""
+    llm_provider = get_llm_provider()
+    return StreamingResponse(
+        generate_meta_agent_stream(request.message, request.context, request.history, llm_provider),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
+
+
 @router.post("/search/execute")
 async def execute_search(request: SearchExecuteRequest):
     """
