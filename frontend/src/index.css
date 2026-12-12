@@ -389,3 +389,19 @@ html.dark .hover\:bg-gray-100:hover,
 html.dark .hover\:bg-slate-50:hover {
   background-color: var(--fh-surface-hover) !important;
 }
+
+/* Drawer dock-push: on small screens drawers overlay instead of squeezing content */
+@media (max-width: 767px) {
+  :root {
+    --fh-global-agent-w: 0px !important;
+    --fh-stock-drawer-w: 0px !important;
+  }
+}
+
+/* Drawers are floating rounded cards docked with margin; the sheet keeps its own radius. */
+
+/* Either drawer open -> the other drawer's FAB hides (no floating buttons over panels) */
+body:has(aside[aria-label='智能体辩论'].translate-x-0) .fh-global-fab,
+body:has(aside[aria-label='全局助手'][aria-hidden='false']) .fh-stock-fab {
+  display: none;
+}

@@ -9,7 +9,6 @@ import {
   Loader2,
   CheckCircle2,
   XCircle,
-  ChevronRight,
   Swords,
 } from 'lucide-react'
 import ReactMarkdown from 'react-markdown'
@@ -115,6 +114,14 @@ export default function GlobalAgentDrawer() {
   useEffect(() => {
     if (open) void refreshSettingsSummary()
   }, [open, refreshSettingsSummary])
+
+  // 停靠推挤：展开时广播宽度，MainLayout 外层据此收缩让位（移动端由 CSS 强制回退覆盖）
+  useEffect(() => {
+    document.documentElement.style.setProperty('--fh-global-agent-w', open ? '540px' : '0px')
+    return () => {
+      document.documentElement.style.setProperty('--fh-global-agent-w', '0px')
+    }
+  }, [open])
 
   const buildContext = useCallback(async () => {
     const stockMatch = location.pathname.match(/^\/stock\/(.+)$/)
@@ -299,66 +306,57 @@ export default function GlobalAgentDrawer() {
   return (
     <>
       {/* 全局智能体浮钮：个股页叠在辩论浮钮上方，避免双钮重叠 */}
-      <button
-        type="button"
-        onClick={() => setOpen(v => !v)}
-        title={zh ? '全局助手' : 'Global assistant'}
-        aria-label={zh ? '打开全局助手' : 'Open global assistant'}
-        aria-expanded={open}
-        className={cn(
-          'fixed right-6 z-[60] flex h-14 w-14 items-center justify-center rounded-full bg-[var(--fh-ink-panel)] text-[var(--fh-ink-panel-text)] shadow-xl transition-all hover:scale-105 focus:outline-none',
-          isStockPage ? 'bottom-24' : 'bottom-6',
-          open && 'right-[calc(92vw+12px)] md:right-[532px]',
-        )}
-      >
-        {open ? <X className="h-6 w-6" /> : <Bot className="h-6 w-6" />}
-        {sending && (
-          <span className="absolute right-0.5 top-0.5 h-3.5 w-3.5 animate-pulse rounded-full bg-[var(--fh-accent)] ring-2 ring-[var(--fh-surface)]" />
-        )}
-      </button>
+      {!open && (
+        <button
+          type="button"
+          onClick={() => setOpen(true)}
+          aria-label={zh ? '打开全局助手' : 'Open global assistant'}
+          aria-expanded={open}
+          className={cn(
+            'fh-global-fab fixed right-6 z-[60] flex h-14 w-14 items-center justify-center rounded-full bg-[var(--fh-ink-panel)] text-[var(--fh-ink-panel-text)] shadow-xl transition-all hover:scale-105 focus:outline-none',
+            isStockPage ? 'bottom-24' : 'bottom-6',
+          )}
+        >
+          <Bot className="h-6 w-6" />
+          {sending && (
+            <span className="absolute right-0.5 top-0.5 h-3.5 w-3.5 animate-pulse rounded-full bg-[var(--fh-accent)] ring-2 ring-[var(--fh-surface)]" />
+          )}
+        </button>
+      )}
 
       <aside
         className={cn(
-          'fixed inset-y-0 right-0 z-50 w-[520px] max-w-[92vw] transition-transform duration-300 ease-out',
-          open ? 'translate-x-0' : 'pointer-events-none translate-x-full',
+          'fixed bottom-2 right-2 top-2 z-50 w-[520px] max-w-[92vw] transition-transform duration-300 ease-out',
+          open ? 'translate-x-0' : 'pointer-events-none translate-x-[calc(100%_+_40px)]',
         )}
         aria-label={zh ? '全局助手' : 'Global assistant'}
         aria-hidden={!open}
       >
-        <div className="flex h-full flex-col border-l border-[var(--fh-border)] bg-[var(--fh-surface)] shadow-[-16px_0_40px_-12px_rgba(15,23,42,0.28)]">
+        <div className="flex h-full flex-col overflow-hidden rounded-2xl border border-[var(--fh-border)] bg-[var(--fh-surface)] shadow-[0_8px_32px_-12px_rgba(15,23,42,0.22)]">
           {/* 头部 */}
-          <div className="flex items-center justify-between gap-2 border-b border-[var(--fh-border)] bg-[var(--fh-surface-muted)]/60 px-4 py-2.5">
-            <div className="flex min-w-0 items-center gap-2">
-              <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[var(--fh-ink-panel)] text-[var(--fh-ink-panel-text)]">
-                <Bot className="h-4 w-4" />
-              </div>
-              <nav className="flex min-w-0 items-center gap-1 text-[13px]">
-                <span className="shrink-0 text-[var(--fh-text-secondary)]">FinnewsHunter</span>
-                <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[var(--fh-text-secondary)]" />
-                <span className="truncate font-medium text-[var(--fh-text)]">{zh ? '全局助手' : 'Meta Agent'}</span>
-              </nav>
+          <div className="flex h-10 items-center justify-between gap-2 border-b border-[var(--fh-border)] px-3">
+            <div className="flex min-w-0 items-center gap-1.5">
+              <Bot className="h-4 w-4 shrink-0 text-[var(--fh-text-secondary)]" />
+              <span className="truncate text-[13px] font-medium text-[var(--fh-text)]">{zh ? '全局助手' : 'Meta Agent'}</span>
             </div>
-            <div className="flex shrink-0 items-center gap-1">
+            <div className="flex shrink-0 items-center gap-0.5">
               {messages.length > 0 && (
                 <button
                   type="button"
                   onClick={handleNewConversation}
-                  title={zh ? '新建对话' : 'New conversation'}
                   aria-label={zh ? '新建对话' : 'New conversation'}
-                  className="inline-flex h-8 items-center gap-1 rounded-md px-2 text-xs text-[var(--fh-text-secondary)] transition-colors hover:bg-[var(--fh-surface-hover)] hover:text-[var(--fh-text)] focus:outline-none"
+                  className="inline-flex h-7 w-7 items-center justify-center rounded-md text-[var(--fh-text-secondary)] transition-colors hover:bg-[var(--fh-surface-hover)] hover:text-[var(--fh-text)] focus:outline-none"
                 >
                   <Plus className="h-4 w-4" />
-                  {zh ? '新建对话' : 'New'}
                 </button>
               )}
               <button
                 type="button"
                 onClick={() => setOpen(false)}
-                title={zh ? '收起全局助手' : 'Collapse'}
                 aria-label={zh ? '收起全局助手' : 'Collapse'}
-                className="inline-flex h-8 w-8 items-center justify-center rounded-md text-[var(--fh-text-secondary)] transition-colors hover:bg-[var(--fh-surface-hover)] hover:text-[var(--fh-text)] focus:outline-none"
+                className="inline-flex h-7 w-7 items-center justify-center rounded-md text-[var(--fh-text-secondary)] transition-colors hover:bg-[var(--fh-surface-hover)] hover:text-[var(--fh-text)] focus:outline-none"
               >
-                <X className="h-[18px] w-[18px]" />
+                <X className="h-4 w-4" />
               </button>
             </div>
           </div>

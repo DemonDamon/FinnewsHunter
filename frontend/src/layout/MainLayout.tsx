@@ -175,9 +175,12 @@ function MainLayoutInner() {
       </aside>
 
       {/* Elevated Rounded Inset Workspace Sheet (Zero harsh grid lines) */}
-      <div className="flex min-w-0 flex-1 p-2 pl-0">
+      <div
+        className="flex min-w-0 flex-1 pb-3 pl-0 pr-4 pt-3 transition-[padding-right] duration-300"
+        style={{ paddingRight: 'max(16px, max(var(--fh-global-agent-w, 0px), var(--fh-stock-drawer-w, 0px)))' }}
+      >
         <div
-          className="flex min-w-0 flex-1 flex-col overflow-hidden rounded-2xl bg-[var(--fh-bg)]"
+          className="fh-sheet flex min-w-0 flex-1 flex-col overflow-hidden rounded-2xl bg-[var(--fh-bg)]"
           style={{
             boxShadow: '0 0 0 1px var(--fh-sheet-ring), 0 1px 8px rgba(15, 23, 42, 0.03)',
           }}

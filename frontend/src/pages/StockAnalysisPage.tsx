@@ -45,7 +45,6 @@ import {
   History,
   X,
   ArrowUp,
-  ChevronRight,
   Maximize2,
   Minimize2,
   Sun,
@@ -159,6 +158,14 @@ export default function StockAnalysisPage() {
   useEffect(() => {
     try { localStorage.setItem('fh.stock.drawerWide', drawerWide ? '1' : '0') } catch {}
   }, [drawerWide])
+
+  // 停靠推挤：辩论抽屉展开时广播宽度（加宽态 880px），页面内容收缩让位不被遮挡
+  useEffect(() => {
+    document.documentElement.style.setProperty('--fh-stock-drawer-w', copilotOpen ? (drawerWide ? '900px' : '540px') : '0px')
+    return () => {
+      document.documentElement.style.setProperty('--fh-stock-drawer-w', '0px')
+    }
+  }, [copilotOpen, drawerWide])
 
   
   // 流式辩论状态
@@ -1589,49 +1596,42 @@ export default function StockAnalysisPage() {
         </Card>
         </div>
 
-        <aside className={`fixed inset-y-0 right-0 z-50 ${drawerWide ? 'w-[min(880px,96vw)]' : 'w-[520px] max-w-[92vw]'} transition-[transform,width] duration-300 ease-out ${copilotOpen ? 'translate-x-0' : 'pointer-events-none translate-x-full'}`} aria-label="智能体辩论" aria-hidden={!copilotOpen}>
+        <aside className={`fixed bottom-2 right-2 top-2 z-50 ${drawerWide ? 'w-[min(880px,96vw)]' : 'w-[520px] max-w-[92vw]'} transition-[transform,width] duration-300 ease-out ${copilotOpen ? 'translate-x-0' : 'pointer-events-none translate-x-[calc(100%_+_40px)]'}`} aria-label="智能体辩论" aria-hidden={!copilotOpen}>
       {/* Bull vs Bear 辩论对话框 */}
-        <div className="flex h-full flex-col border-l border-[var(--fh-border)] bg-[var(--fh-surface)] shadow-[-16px_0_40px_-12px_rgba(15,23,42,0.28)]">
-          {/* 对话框头部：面包屑 + 面板控制组（加宽/主题/关闭） */}
-          <div className="flex items-center justify-between gap-2 border-b border-[var(--fh-border)] bg-[var(--fh-surface-muted)]/60 px-4 py-2.5">
-            <div className="flex min-w-0 items-center gap-2">
-              <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[var(--fh-ink-panel)] text-[var(--fh-ink-panel-text)]">
-                <Bot className="h-4 w-4" />
-              </div>
-              <nav className="flex min-w-0 items-center gap-1 text-[13px]">
-                <span className="shrink-0 text-[var(--fh-text-secondary)]">{lang === 'zh' ? '个股分析' : 'Stock Analysis'}</span>
-                <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[var(--fh-text-secondary)]" />
-                <span className="truncate font-medium text-[var(--fh-text)]">{lang === 'zh' ? '智能体辩论' : 'Agent Debate'}</span>
-              </nav>
-              <span className="hidden shrink-0 rounded-md border border-[var(--fh-border)] px-1.5 py-0.5 font-mono text-[11px] text-[var(--fh-text-secondary)] sm:inline-block">{stockCode}</span>
+        <div className="flex h-full flex-col overflow-hidden rounded-2xl border border-[var(--fh-border)] bg-[var(--fh-surface)] shadow-[0_8px_32px_-12px_rgba(15,23,42,0.22)]">
+          {/* 对话框头部：小图标+标题（左） / 面板控制组（右） */}
+          <div className="flex h-10 items-center justify-between gap-2 border-b border-[var(--fh-border)] px-3">
+            <div className="flex min-w-0 items-center gap-1.5">
+              <Swords className="h-4 w-4 shrink-0 text-[var(--fh-text-secondary)]" />
+              <span className="truncate text-[13px] font-medium text-[var(--fh-text)]">{lang === 'zh' ? '智能体辩论' : 'Agent Debate'}</span>
+              <span className="shrink-0 font-mono text-[11px] text-[var(--fh-text-secondary)]">{stockCode}</span>
             </div>
-            <div className="flex shrink-0 items-center gap-1">
+            <div className="flex shrink-0 items-center gap-0.5">
               <button
                 type="button"
                 onClick={() => setDrawerWide(v => !v)}
-                title={drawerWide ? (lang === 'zh' ? '收起面板宽度' : 'Narrow panel') : (lang === 'zh' ? '加宽面板' : 'Widen panel')}
                 aria-label={drawerWide ? (lang === 'zh' ? '收起面板宽度' : 'Narrow panel') : (lang === 'zh' ? '加宽面板' : 'Widen panel')}
-                className="inline-flex h-8 w-8 items-center justify-center rounded-md text-[var(--fh-text-secondary)] transition-colors hover:bg-[var(--fh-surface-hover)] hover:text-[var(--fh-text)] focus:outline-none"
+                className={drawerWide
+                  ? 'inline-flex h-7 w-7 items-center justify-center rounded-md bg-[var(--fh-accent-soft)] text-[var(--fh-accent)] ring-1 ring-inset ring-[var(--fh-accent-border)] transition-colors focus:outline-none'
+                  : 'inline-flex h-7 w-7 items-center justify-center rounded-md text-[var(--fh-text-secondary)] transition-colors hover:bg-[var(--fh-surface-hover)] hover:text-[var(--fh-text)] focus:outline-none'}
               >
                 {drawerWide ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
               </button>
               <button
                 type="button"
                 onClick={() => setThemePref(themePref === 'system' ? 'light' : themePref === 'light' ? 'dark' : 'system')}
-                title={lang === 'zh' ? `主题：${themePref === 'system' ? '跟随系统' : themePref === 'dark' ? '深色' : '浅色'}（点击切换）` : `Theme: ${themePref === 'system' ? 'System' : themePref === 'dark' ? 'Dark' : 'Light'} (click to switch)`}
                 aria-label={lang === 'zh' ? '切换主题' : 'Switch theme'}
-                className="inline-flex h-8 w-8 items-center justify-center rounded-md text-[var(--fh-text-secondary)] transition-colors hover:bg-[var(--fh-surface-hover)] hover:text-[var(--fh-text)] focus:outline-none"
+                className="inline-flex h-7 w-7 items-center justify-center rounded-md text-[var(--fh-text-secondary)] transition-colors hover:bg-[var(--fh-surface-hover)] hover:text-[var(--fh-text)] focus:outline-none"
               >
                 {themePref === 'system' ? <Monitor className="h-4 w-4" /> : themePref === 'dark' ? <Moon className="h-4 w-4" /> : <Sun className="h-4 w-4" />}
               </button>
               <button
                 type="button"
                 onClick={() => setCopilotOpen(false)}
-                title={lang === 'zh' ? '收起智能体面板' : 'Collapse agent panel'}
                 aria-label={lang === 'zh' ? '收起智能体面板' : 'Collapse agent panel'}
-                className="inline-flex h-8 w-8 items-center justify-center rounded-md text-[var(--fh-text-secondary)] transition-colors hover:bg-[var(--fh-surface-hover)] hover:text-[var(--fh-text)] focus:outline-none"
+                className="inline-flex h-7 w-7 items-center justify-center rounded-md text-[var(--fh-text-secondary)] transition-colors hover:bg-[var(--fh-surface-hover)] hover:text-[var(--fh-text)] focus:outline-none"
               >
-                <X className="h-[18px] w-[18px]" />
+                <X className="h-4 w-4" />
               </button>
             </div>
           </div>
@@ -2668,19 +2668,20 @@ export default function StockAnalysisPage() {
       </div>
 
       {/* Copilot 常驻浮钮：收起时在右下角为机器人图标，展开时让位到面板左侧变为关闭图标 */}
-      <button
-        type="button"
-        onClick={() => setCopilotOpen((v) => !v)}
-        title={copilotOpen ? (lang === 'zh' ? '收起智能体面板' : 'Collapse agent panel') : (lang === 'zh' ? '展开智能体辩论' : 'Open agent debate panel')}
-        aria-label={copilotOpen ? (lang === 'zh' ? '收起智能体面板' : 'Collapse agent panel') : (lang === 'zh' ? '展开智能体辩论' : 'Open agent debate panel')}
-        aria-expanded={copilotOpen}
-        className={`fixed bottom-6 z-[60] flex h-14 w-14 items-center justify-center rounded-full bg-[var(--fh-ink-panel)] text-[var(--fh-ink-panel-text)] shadow-xl transition-all hover:scale-105 focus:outline-none ${copilotOpen ? (drawerWide ? 'right-[calc(96vw+12px)] md:right-[892px]' : 'right-[calc(92vw+12px)] md:right-[532px]') : 'right-6'}`}
-      >
-        {copilotOpen ? <X className="h-6 w-6" /> : <Bot className="h-6 w-6" />}
-        {isStreaming && (
-          <span className="absolute right-0.5 top-0.5 h-3.5 w-3.5 animate-pulse rounded-full bg-[var(--fh-accent)] ring-2 ring-[var(--fh-surface)]" />
-        )}
-      </button>
+      {!copilotOpen && (
+        <button
+          type="button"
+          onClick={() => setCopilotOpen(true)}
+          aria-label={lang === 'zh' ? '展开智能体辩论' : 'Open agent debate panel'}
+          aria-expanded={copilotOpen}
+          className="fh-stock-fab fixed bottom-6 right-6 z-[60] flex h-14 w-14 items-center justify-center rounded-full bg-[var(--fh-ink-panel)] text-[var(--fh-ink-panel-text)] shadow-xl transition-transform hover:scale-105 focus:outline-none"
+        >
+          <Swords className="h-6 w-6" />
+          {isStreaming && (
+            <span className="absolute right-0.5 top-0.5 h-3.5 w-3.5 animate-pulse rounded-full bg-[var(--fh-accent)] ring-2 ring-[var(--fh-surface)]" />
+          )}
+        </button>
+      )}
 
       {/* 新闻详情抽屉 */}
       <NewsDetailDrawer
