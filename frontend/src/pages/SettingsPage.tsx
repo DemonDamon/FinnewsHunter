@@ -588,7 +588,7 @@ export default function SettingsPage() {
       {/* Right Settings Content Pane */}
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
         <div className="flex-1 overflow-y-auto px-8 py-6 pb-24">
-          <div className="mx-auto max-w-[820px] space-y-5">
+          <div className="mx-auto max-w-[820px] space-y-5 fh-cq">
             {isLoading && !draft ? (
               <div className="flex items-center justify-center py-24 text-sm text-[var(--fh-text-secondary)]">
                 <Loader2 className="mr-2 h-4 w-4 animate-spin" />
@@ -635,9 +635,9 @@ export default function SettingsPage() {
 
                     {/* Master-Detail Provider Card */}
                     <SettingsCard className="p-0 overflow-hidden">
-                      <div className="grid grid-cols-1 md:grid-cols-12">
+                      <div className="fh-provider-split">
                         {/* Provider Sidebar List */}
-                        <div className="bg-[var(--fh-surface-muted)]/55 p-3 md:col-span-4">
+                        <div className="bg-[var(--fh-surface-muted)]/55 p-3 fh-provider-side">
                           <div className="mb-2 flex items-center justify-between px-2">
                             <span className="text-[11px] font-medium text-[var(--fh-text-secondary)]">
                               {zh ? '供应商列表' : 'Providers'}
@@ -645,7 +645,7 @@ export default function SettingsPage() {
                             <button
                               type="button"
                               onClick={openAddProviderDialog}
-                              className="inline-flex h-7 items-center gap-1 rounded-md border border-[var(--fh-border)] bg-[var(--fh-surface)] px-2 text-[11.5px] font-medium text-[var(--fh-text)] transition-colors hover:border-[var(--fh-border-strong)] hover:bg-[var(--fh-surface-hover)]"
+                              className="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-[var(--fh-border)] bg-[var(--fh-surface)] px-2 text-[11.5px] font-medium text-[var(--fh-text)] transition-colors hover:border-[var(--fh-border-strong)] hover:bg-[var(--fh-surface-hover)]"
                             >
                               <Plus className="h-3 w-3" />
                               {zh ? '添加供应商' : 'Add Provider'}
@@ -715,15 +715,15 @@ export default function SettingsPage() {
 
                         {/* Selected Provider Detail */}
                         {selectedProvider && (
-                          <div className="space-y-5 p-5 md:col-span-8">
-                            <div className="flex items-center justify-between gap-3">
-                              <div>
-                                <div className="flex items-center gap-2">
-                                  <h3 className="text-[15px] font-semibold text-[var(--fh-text)]">
+                          <div className="space-y-5 p-5 fh-provider-detail">
+                            <div className="flex flex-wrap items-center justify-between gap-3">
+                              <div className="min-w-0">
+                                <div className="flex min-w-0 items-center gap-2">
+                                  <h3 className="truncate text-[15px] font-semibold text-[var(--fh-text)]">
                                     {zh ? selectedProvider.label : selectedProvider.label_en}
                                   </h3>
                                   <span
-                                    className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium"
+                                    className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-medium"
                                     style={{
                                       backgroundColor: renderProviderConfigured(
                                         selectedProvider.value,
@@ -770,7 +770,7 @@ export default function SettingsPage() {
                                     type="button"
                                     disabled={deleteProviderMutation.isPending}
                                     onClick={() => handleDeleteProvider(selectedProvider.value)}
-                                    className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--fh-border)] bg-[var(--fh-bg)] px-3 text-[12px] font-medium text-[var(--fh-danger)] transition-colors hover:border-[var(--fh-danger)]/40 hover:bg-[var(--fh-surface-hover)] disabled:opacity-50"
+                                    className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-[var(--fh-border)] bg-[var(--fh-bg)] px-3 text-[12px] font-medium text-[var(--fh-danger)] transition-colors hover:border-[var(--fh-danger)]/40 hover:bg-[var(--fh-surface-hover)] disabled:opacity-50"
                                   >
                                     <Trash2 className="h-3.5 w-3.5" />
                                     {zh ? '删除供应商' : 'Delete Provider'}
@@ -786,7 +786,7 @@ export default function SettingsPage() {
                                     providerKeyInputs[selectedProvider.value]
                                   )
                                 }
-                                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--fh-border)] bg-[var(--fh-bg)] px-3 text-[12px] font-medium text-[var(--fh-text)] transition-colors hover:bg-[var(--fh-surface-hover)] disabled:opacity-50"
+                                className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-[var(--fh-border)] bg-[var(--fh-bg)] px-3 text-[12px] font-medium text-[var(--fh-text)] transition-colors hover:bg-[var(--fh-surface-hover)] disabled:opacity-50"
                               >
                                 {testingProvider === selectedProvider.value ? (
                                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -2103,7 +2103,7 @@ export default function SettingsPage() {
                           type="button"
                           onClick={() => refetchHealth()}
                           disabled={infraChecking}
-                          className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--fh-border)] bg-[var(--fh-bg)] px-3 text-[12px] font-medium text-[var(--fh-text)] hover:bg-[var(--fh-surface-hover)]"
+                          className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-[var(--fh-border)] bg-[var(--fh-bg)] px-3 text-[12px] font-medium text-[var(--fh-text)] hover:bg-[var(--fh-surface-hover)]"
                         >
                           <RefreshCw
                             className={cn('h-3.5 w-3.5', infraChecking && 'animate-spin')}

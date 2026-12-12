@@ -60,8 +60,8 @@ export function SettingsCard({
       }}
     >
       {(title || action) && (
-        <div className="mb-4 flex items-start justify-between gap-4">
-          <div>
+        <div className="mb-4 flex flex-wrap items-start justify-between gap-4">
+          <div className="min-w-0">
             {title && (
               <h3 className="text-[14px] font-semibold tracking-tight text-[var(--fh-text)]">
                 {title}
@@ -73,7 +73,7 @@ export function SettingsCard({
               </p>
             )}
           </div>
-          {action}
+          {action && <div className="shrink-0">{action}</div>}
         </div>
       )}
       {children}

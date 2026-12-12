@@ -169,7 +169,7 @@ export default function AgentMonitorPage() {
   const totalExec = metrics?.total_executions ?? 0
 
   return (
-    <div className="mx-auto max-w-[1360px] space-y-6 px-6 py-6 sm:px-8">
+    <div className="mx-auto max-w-[1360px] space-y-6 px-6 py-6 sm:px-8 fh-cq">
       {/* Header */}
       <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[var(--fh-border)] pb-4">
         <div>
@@ -310,9 +310,9 @@ export default function AgentMonitorPage() {
       )}
 
       {/* Main Split: Agent Roster + Execution Logs */}
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+      <div className="fh-split12">
         {/* Left 4 Cols: Registered Agents & Workflows */}
-        <div className="space-y-5 lg:col-span-4">
+        <div className="space-y-5 min-w-0 fh-span4">
           <div className="fh-panel overflow-hidden">
             <div className="border-b border-[var(--fh-border)] px-5 py-3.5">
               <h2 className="text-sm font-semibold text-[var(--fh-text)]">
@@ -346,21 +346,21 @@ export default function AgentMonitorPage() {
                         )}
                       >
                         <div className="flex items-center justify-between gap-2">
-                          <div className="flex items-center gap-2.5">
+                          <div className="flex min-w-0 items-center gap-2.5">
                             <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[var(--fh-border)] bg-[var(--fh-surface-muted)] text-[var(--fh-accent)]">
                               {agentIcons[agent.name] || <Bot className="h-4 w-4" />}
                             </div>
-                            <div>
-                              <div className="font-mono-num text-xs font-semibold text-[var(--fh-text)]">
+                            <div className="min-w-0">
+                              <div className="font-mono-num truncate text-xs font-semibold text-[var(--fh-text)]">
                                 {agent.name}
                               </div>
-                              <div className="text-[11px] text-[var(--fh-text-secondary)]">
+                              <div className="truncate text-[11px] text-[var(--fh-text-secondary)]">
                                 {info.role}
                               </div>
                             </div>
                           </div>
                           <span
-                            className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] font-medium"
+                            className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded px-1.5 py-0.5 text-[10.5px] font-medium"
                             style={{
                               backgroundColor:
                                 agent.status === 'active'
@@ -388,7 +388,7 @@ export default function AgentMonitorPage() {
                           {info.description}
                         </p>
                         {stats && (
-                          <div className="font-mono-num mt-2 flex items-center gap-2.5 border-t border-[var(--fh-border)] pt-2 text-[11px] text-[var(--fh-text-secondary)]">
+                          <div className="font-mono-num mt-2 flex flex-wrap items-center gap-2.5 border-t border-[var(--fh-border)] pt-2 text-[11px] text-[var(--fh-text-secondary)]">
                             <span>
                               {t.agents.execTimes} {stats.total}
                             </span>
@@ -451,7 +451,7 @@ export default function AgentMonitorPage() {
         </div>
 
         {/* Right 8 Cols: Execution Logs */}
-        <div className="lg:col-span-8">
+        <div className="min-w-0 fh-span8">
           <div className="fh-panel overflow-hidden">
             <div className="flex items-center justify-between border-b border-[var(--fh-border)] px-5 py-3.5">
               <div className="flex items-center gap-2.5">

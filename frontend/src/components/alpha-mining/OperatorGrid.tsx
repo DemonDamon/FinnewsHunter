@@ -159,7 +159,7 @@ const OperatorGrid: React.FC<OperatorGridProps> = ({
   }, {} as Record<OperatorCategory, Operator[]>);
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-4 fh-cq">
       {/* 类别筛选 */}
       <div className="flex flex-wrap gap-2">
         <Badge
@@ -212,7 +212,7 @@ const OperatorGrid: React.FC<OperatorGridProps> = ({
             <h4 className={`text-sm font-medium mb-2 ${CATEGORY_CONFIG[category as OperatorCategory].color}`}>
               {CATEGORY_CONFIG[category as OperatorCategory].label}
             </h4>
-            <div className={`grid gap-2 ${compact ? 'grid-cols-4 md:grid-cols-6' : 'grid-cols-2 md:grid-cols-4'}`}>
+            <div className={`fh-op-grid ${compact ? 'fh-op-grid-compact' : ''}`}>
               {ops.map((op) => (
                 <OperatorCard
                   key={op.name}
@@ -229,7 +229,7 @@ const OperatorGrid: React.FC<OperatorGridProps> = ({
         ))
       ) : (
         // 单一类别
-        <div className={`grid gap-2 ${compact ? 'grid-cols-4 md:grid-cols-6' : 'grid-cols-2 md:grid-cols-4'}`}>
+        <div className={`fh-op-grid ${compact ? 'fh-op-grid-compact' : ''}`}>
           {filteredOperators.map((op) => (
             <OperatorCard
               key={op.name}
@@ -279,8 +279,8 @@ const OperatorCard: React.FC<OperatorCardProps> = ({
       whileHover={{ scale: 1.02, y: -2 }}
       whileTap={{ scale: 0.98 }}
       className={`
-        ${config.bgColor} 
-        rounded-lg cursor-pointer transition-all duration-200
+        ${config.bgColor}
+        min-w-0 rounded-lg cursor-pointer transition-all duration-200
         ${isHovered ? 'shadow-md ring-2 ring-offset-1' : ''}
         ${compact ? 'p-2' : 'p-3'}
       `}
@@ -292,12 +292,12 @@ const OperatorCard: React.FC<OperatorCardProps> = ({
       onClick={onClick}
     >
       <div className="flex items-center gap-2">
-        <span className={config.color}>{operator.icon}</span>
-        <span className={`font-mono font-semibold ${compact ? 'text-xs' : 'text-sm'} ${config.color}`}>
+        <span className={`${config.color} shrink-0`}>{operator.icon}</span>
+        <span className={`font-mono font-semibold min-w-0 truncate ${compact ? 'text-xs' : 'text-sm'} ${config.color}`}>
           {operator.name}
         </span>
         {!compact && (
-          <Badge variant="secondary" className="text-xs ml-auto">
+          <Badge variant="secondary" className="text-xs ml-auto shrink-0">
             {operator.arity}{t.alphaMining.operators.params}
           </Badge>
         )}
