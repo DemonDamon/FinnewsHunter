@@ -121,6 +121,7 @@ export default function Dashboard() {
     data: newsList,
     isLoading,
     isError,
+    error,
     refetch,
     isFetching,
   } = useQuery<News[]>({
@@ -135,6 +136,28 @@ export default function Dashboard() {
     refetchIntervalInBackground: true,
     retry: 2,
   })
+
+  // Surface the real failure reason instead of a blanket "cannot connect" label:
+  // a 500 from the API (e.g. database refused) is not a network problem.
+  const apiErrorDetail = (() => {
+    const e = error as unknown as {
+      response?: { status?: number; data?: { detail?: unknown } }
+      code?: string
+    } | null
+    if (!e) return null
+    if (e.response) {
+      const d = e.response.data?.detail
+      const detailText = typeof d === 'string' ? d : d ? JSON.stringify(d) : ''
+      return `HTTP ${e.response.status ?? '?'}${detailText ? ` · ${detailText}` : ''}`
+    }
+    return e.code === 'ECONNABORTED'
+      ? zh
+        ? '请求超时'
+        : 'Request timed out'
+      : zh
+        ? '无法连接后端（网络不可达）'
+        : 'Cannot reach backend (network error)'
+  })()
 
   const leadItem: News | null = useMemo(() => {
     if (!newsList || newsList.length === 0) return null
@@ -375,8 +398,13 @@ export default function Dashboard() {
         <div className="fh-panel flex flex-col items-center justify-center px-6 py-16 text-center">
           <FileText className="mb-3 h-7 w-7 text-[var(--fh-text-secondary)]/50" />
           <p className="text-sm font-medium text-[var(--fh-text)]">
-            {zh ? '无法连接后端数据服务' : 'Unable to reach backend feed'}
+            {zh ? '暂时无法加载市场快讯' : 'Unable to load market wire right now'}
           </p>
+          {apiErrorDetail && (
+            <p className="font-mono-num mt-1.5 max-w-md break-all text-[11px] text-[var(--fh-text-secondary)]">
+              {apiErrorDetail}
+            </p>
+          )}
           <Button onClick={() => refetch()} variant="outline" size="sm" className="mt-4">
             <RefreshCw className="mr-1.5 h-3.5 w-3.5" />
             {zh ? '重试' : 'Retry'}
