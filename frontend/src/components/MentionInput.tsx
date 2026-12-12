@@ -110,6 +110,8 @@ interface MentionInputProps {
   className?: string
   // 可选：动态股票列表
   stockOptions?: Array<{ code: string; name: string }>
+  // pill: 独立胶囊输入框（默认）；bare: 无边框融入外层盒子（Cursor 式 composer）
+  variant?: 'pill' | 'bare'
 }
 
 const MentionInput: React.FC<MentionInputProps> = ({
@@ -119,7 +121,8 @@ const MentionInput: React.FC<MentionInputProps> = ({
   placeholder,
   disabled = false,
   className,
-  stockOptions = []
+  stockOptions = [],
+  variant = 'pill'
 }) => {
   const t = useGlobalI18n()
   const defaultPlaceholder = placeholder || t.mentionInput.placeholder
@@ -343,7 +346,10 @@ const MentionInput: React.FC<MentionInputProps> = ({
         onKeyDown={handleKeyDown}
             placeholder={defaultPlaceholder}
         disabled={disabled}
-        className={cn(
+        className={variant === 'bare' ? cn(
+          "w-full bg-transparent px-1 py-1 text-sm text-[var(--fh-text)] outline-none transition-opacity",
+          "placeholder:text-[var(--fh-text-secondary)] disabled:opacity-50"
+        ) : cn(
           "w-full px-4 py-2 rounded-full bg-gray-50 border border-gray-200",
           "focus:border-blue-300 focus:outline-none focus:ring-2 focus:ring-blue-100",
           "text-sm disabled:opacity-50 disabled:cursor-not-allowed",

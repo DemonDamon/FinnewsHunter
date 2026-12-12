@@ -27,6 +27,9 @@ export interface AppearanceTokens extends SurfaceTokens {
 
 export const APPEARANCE_STORAGE_KEY = 'finnews-appearance'
 export const APPEARANCE_EVENT = 'finnews-appearance-change'
+export type ThemePreference = 'system' | AppearanceMode
+export const THEME_PREF_KEY = 'finnews-theme-pref'
+export const THEME_PREF_EVENT = 'finnews-theme-pref-change'
 
 const CSS_VARIABLES: Record<Exclude<keyof AppearanceTokens, 'series'>, string> = {
   bg: '--fh-bg',
@@ -84,7 +87,7 @@ export function readStoredMode(): AppearanceMode {
   }
 }
 
-export function applyAppearance(mode: AppearanceMode): AppearanceMode {
+export function applyAppearance(mode: AppearanceMode, syncPreference = true): AppearanceMode {
   const resolved = resolveAppearanceMode(mode)
   const paint = tokensFor(resolved)
   const root = document.documentElement
@@ -99,11 +102,65 @@ export function applyAppearance(mode: AppearanceMode): AppearanceMode {
     console.error('Failed to store appearance mode:', error)
   }
   window.dispatchEvent(new CustomEvent<AppearanceMode>(APPEARANCE_EVENT, { detail: resolved }))
+  if (syncPreference) {
+    try {
+      window.localStorage.setItem(THEME_PREF_KEY, resolved)
+    } catch (error) {
+      console.error('Failed to store theme preference:', error)
+    }
+    window.dispatchEvent(new CustomEvent<ThemePreference>(THEME_PREF_EVENT, { detail: resolved }))
+  }
   return resolved
 }
 
+export function readThemePreference(): ThemePreference {
+  try {
+    const stored = window.localStorage.getItem(THEME_PREF_KEY)
+    return stored === 'light' || stored === 'dark' || stored === 'system' ? stored : 'system'
+  } catch (error) {
+    console.error('Failed to read theme preference:', error)
+    return 'system'
+  }
+}
+
+function systemAppearanceMode(): AppearanceMode {
+  return window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
+}
+
+let systemListenerRegistered = false
+
+export function applyThemePreference(preference: ThemePreference): AppearanceMode {
+  try {
+    window.localStorage.setItem(THEME_PREF_KEY, preference)
+  } catch (error) {
+    console.error('Failed to store theme preference:', error)
+  }
+  window.dispatchEvent(new CustomEvent<ThemePreference>(THEME_PREF_EVENT, { detail: preference }))
+  if (!systemListenerRegistered && typeof window !== 'undefined') {
+    systemListenerRegistered = true
+    window.matchMedia?.('(prefers-color-scheme: dark)').addEventListener?.('change', () => {
+      if (readThemePreference() === 'system') {
+        applyAppearance(systemAppearanceMode(), false)
+      }
+    })
+  }
+  return applyAppearance(preference === 'system' ? systemAppearanceMode() : preference, false)
+}
+
 export function applyStoredAppearance(): AppearanceMode {
-  return applyAppearance(readStoredMode())
+  return applyThemePreference(readThemePreference())
+}
+
+export function useThemePreference(): [ThemePreference, (preference: ThemePreference) => void] {
+  const [preference, setPreference] = useState<ThemePreference>(() => readThemePreference())
+  useEffect(() => {
+    const handler = (event: Event) => {
+      setPreference((event as CustomEvent<ThemePreference>).detail)
+    }
+    window.addEventListener(THEME_PREF_EVENT, handler)
+    return () => window.removeEventListener(THEME_PREF_EVENT, handler)
+  }, [])
+  return [preference, applyThemePreference]
 }
 
 export function subscribeAppearance(listener: (mode: AppearanceMode) => void): () => void {

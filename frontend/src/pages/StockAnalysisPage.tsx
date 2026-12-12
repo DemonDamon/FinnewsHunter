@@ -45,7 +45,15 @@ import {
   History,
   X,
   ArrowUp,
+  ChevronRight,
+  Maximize2,
+  Minimize2,
+  Sun,
+  Moon,
+  Monitor,
+  AtSign,
 } from 'lucide-react'
+import { useThemePreference } from '@/theme/appearance'
 import {
   XAxis,
   YAxis,
@@ -61,7 +69,6 @@ import KLineChart from '@/components/KLineChart'
 import type { DebateResponse } from '@/types/api'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import { DebateModeSelector } from '@/components/DebateConfig'
 
 // 从代码中提取纯数字代码
 const extractCode = (fullCode: string): string => {
@@ -130,6 +137,10 @@ export default function StockAnalysisPage() {
   ) // 是否展示知识图谱
   // Copilot 坞：右侧辩论面板可收起为右下角圆形浮钮，选择记忆在本地。
   const [followUpInput, setFollowUpInput] = useState('')
+  const [drawerWide, setDrawerWide] = useState(() => {
+    try { return localStorage.getItem('fh.stock.drawerWide') === '1' } catch { return false }
+  })
+  const [themePref, setThemePref] = useThemePreference()
   const [copilotOpen, setCopilotOpen] = useState<boolean>(() => {
     try {
       return localStorage.getItem('fh.stock.copilotOpen') !== '0'
@@ -144,6 +155,10 @@ export default function StockAnalysisPage() {
       // storage unavailable; keep in-memory state only
     }
   }, [copilotOpen])
+
+  useEffect(() => {
+    try { localStorage.setItem('fh.stock.drawerWide', drawerWide ? '1' : '0') } catch {}
+  }, [drawerWide])
 
   
   // 流式辩论状态
@@ -534,9 +549,10 @@ export default function StockAnalysisPage() {
           
           // 实时辩论模式：标记消息完成
           if (debateMode === 'realtime_debate' && currentMessageIdRef.current) {
-            setChatMessages(prev => prev.map(msg => 
-              msg.id === currentMessageIdRef.current 
-                ? { ...msg, isStreaming: false }
+            const msgId = currentMessageIdRef.current
+            setChatMessages(prev => prev.map(msg =>
+              msg.id === msgId
+                ? { ...msg, isStreaming: false, durationMs: Date.now() - new Date(msg.timestamp).getTime() }
                 : msg
             ))
             currentMessageIdRef.current = null
@@ -679,10 +695,11 @@ export default function StockAnalysisPage() {
         } else if (is_end) {
           setActiveAgent(null)
           // 标记消息完成
-          if (currentMessageIdRef.current) {
-            setChatMessages(prev => prev.map(msg => 
-              msg.id === currentMessageIdRef.current 
-                ? { ...msg, isStreaming: false }
+          const msgId = currentMessageIdRef.current
+          if (msgId) {
+            setChatMessages(prev => prev.map(msg =>
+              msg.id === msgId
+                ? { ...msg, isStreaming: false, durationMs: Date.now() - new Date(msg.timestamp).getTime() }
                 : msg
             ))
             currentMessageIdRef.current = null
@@ -1187,6 +1204,24 @@ export default function StockAnalysisPage() {
   const followUpChatActive = debateMode !== 'realtime_debate' && chatMessages.some(m => m.role === 'user')
   const showChatRoom = (debateMode === 'realtime_debate' && (isStreaming || (debateResult?.mode === 'realtime_debate' && chatMessages.length > 0))) || followUpChatActive
 
+  // 模式 chips：空态问候与完成后「再次分析」共用同一入口（点击模式直接开始）
+  const renderModeChips = (align: 'center' | 'start') => {
+    const chipCls = 'rounded-full border border-[var(--fh-border)] bg-[var(--fh-surface)] px-4 py-2 text-sm text-[var(--fh-text)] transition-colors hover:border-[var(--fh-accent)] hover:text-[var(--fh-accent)]'
+    return (
+      <div className={`mt-4 flex flex-wrap gap-2 ${align === 'center' ? 'justify-center' : 'justify-start'}`}>
+        <button type="button" onClick={() => { setDebateMode('parallel'); handleStartDebate('parallel') }} className={chipCls}>
+          {lang === 'zh' ? '并行分析 · 多空同时研判，经理汇总' : 'Parallel · bull vs bear, manager decides'}
+        </button>
+        <button type="button" onClick={() => { setDebateMode('realtime_debate'); handleStartDebate('realtime_debate') }} className={chipCls}>
+          {lang === 'zh' ? '实时辩论 · 多轮交锋，可插话追问' : 'Live debate · multi-round, jump in anytime'}
+        </button>
+        <button type="button" onClick={() => { setDebateMode('quick_analysis'); handleStartDebate('quick_analysis') }} className={chipCls}>
+          {lang === 'zh' ? '快速分析 · 单个分析师快速结论' : 'Quick analysis · single analyst verdict'}
+        </button>
+      </div>
+    )
+  }
+
   return (
     <div className="mx-auto min-h-full max-w-[1600px] bg-[var(--fh-bg)] px-6 py-6 text-[var(--fh-text)] sm:px-8">
       {/* 顶部标题区 */}
@@ -1554,74 +1589,51 @@ export default function StockAnalysisPage() {
         </Card>
         </div>
 
-        <aside className={`fixed inset-y-0 right-0 z-50 w-[520px] max-w-[92vw] transition-transform duration-300 ease-out ${copilotOpen ? 'translate-x-0' : 'pointer-events-none translate-x-full'}`} aria-label="智能体辩论" aria-hidden={!copilotOpen}>
+        <aside className={`fixed inset-y-0 right-0 z-50 ${drawerWide ? 'w-[min(880px,96vw)]' : 'w-[520px] max-w-[92vw]'} transition-[transform,width] duration-300 ease-out ${copilotOpen ? 'translate-x-0' : 'pointer-events-none translate-x-full'}`} aria-label="智能体辩论" aria-hidden={!copilotOpen}>
       {/* Bull vs Bear 辩论对话框 */}
         <div className="flex h-full flex-col border-l border-[var(--fh-border)] bg-[var(--fh-surface)] shadow-[-16px_0_40px_-12px_rgba(15,23,42,0.28)]">
-          {/* 对话框头部 */}
-          <div className="flex items-center justify-between gap-3 border-b border-[var(--fh-border)] px-5 py-4">
-            <div className="flex min-w-0 items-center gap-3">
-              <div className="flex -space-x-2">
-                <div
-                  className="flex h-9 w-9 items-center justify-center rounded-full text-white ring-2 ring-[var(--fh-surface)]"
-                  style={{ backgroundColor: 'var(--fh-up)' }}
-                  title="看多研究员"
-                >
-                  <ThumbsUp className="h-4 w-4" />
-                </div>
-                <div
-                  className="flex h-9 w-9 items-center justify-center rounded-full text-white ring-2 ring-[var(--fh-surface)]"
-                  style={{ backgroundColor: 'var(--fh-down)' }}
-                  title="看空研究员"
-                >
-                  <ThumbsDown className="h-4 w-4" />
-                </div>
+          {/* 对话框头部：面包屑 + 面板控制组（加宽/主题/关闭） */}
+          <div className="flex items-center justify-between gap-2 border-b border-[var(--fh-border)] bg-[var(--fh-surface-muted)]/60 px-4 py-2.5">
+            <div className="flex min-w-0 items-center gap-2">
+              <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[var(--fh-ink-panel)] text-[var(--fh-ink-panel-text)]">
+                <Bot className="h-4 w-4" />
               </div>
-              <div className="min-w-0">
-                <h3 className="font-editorial truncate text-base font-semibold text-[var(--fh-text)]">
-                  {t.stockDetail.bullBear}
-                </h3>
-                <p className="truncate text-xs text-[var(--fh-text-secondary)]">
-                  {t.stockDetail.bullBearDesc}
-                </p>
-              </div>
+              <nav className="flex min-w-0 items-center gap-1 text-[13px]">
+                <span className="shrink-0 text-[var(--fh-text-secondary)]">{lang === 'zh' ? '个股分析' : 'Stock Analysis'}</span>
+                <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[var(--fh-text-secondary)]" />
+                <span className="truncate font-medium text-[var(--fh-text)]">{lang === 'zh' ? '智能体辩论' : 'Agent Debate'}</span>
+              </nav>
+              <span className="hidden shrink-0 rounded-md border border-[var(--fh-border)] px-1.5 py-0.5 font-mono text-[11px] text-[var(--fh-text-secondary)] sm:inline-block">{stockCode}</span>
             </div>
-            <button
-              type="button"
-              onClick={() => setCopilotOpen(false)}
-              title={lang === 'zh' ? '收起智能体面板' : 'Collapse agent panel'}
-              aria-label={lang === 'zh' ? '收起智能体面板' : 'Collapse agent panel'}
-              className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-[var(--fh-border)] bg-[var(--fh-surface)] text-[var(--fh-text-secondary)] transition-colors hover:bg-[var(--fh-surface-hover)] hover:text-[var(--fh-text)] focus:outline-none"
-            >
-              <X className="h-[18px] w-[18px]" />
-            </button>
-          </div>
-          {/* 模式与启动控制行 */}
-          <div className="flex flex-wrap items-center gap-3 border-b border-[var(--fh-border)] px-5 py-3">
-            <span className="text-xs font-medium text-[var(--fh-text-secondary)]">
-              {t.stockDetail.analysisMode}:
-            </span>
-            <DebateModeSelector
-              value={debateMode}
-              onChange={setDebateMode}
-              disabled={debateMutation.isPending || isStreaming}
-            />
-            <Button
-              onClick={handleStartDebate}
-              disabled={isStreaming || debateMutation.isPending}
-              className="ml-auto h-9 rounded-lg bg-[var(--fh-ink-panel)] px-4 text-xs font-semibold text-[var(--fh-ink-panel-text)] hover:opacity-90"
-            >
-              {isStreaming || debateMutation.isPending ? (
-                <>
-                  <Loader2 className="mr-2 h-4 w-4 animate-spin text-[var(--fh-accent)]" />
-                  {t.stockDetail.debating}
-                </>
-              ) : (
-                <>
-                  <Swords className="mr-2 h-4 w-4 text-[var(--fh-accent)]" />
-                  {t.stockDetail.startDebate}
-                </>
-              )}
-            </Button>
+            <div className="flex shrink-0 items-center gap-1">
+              <button
+                type="button"
+                onClick={() => setDrawerWide(v => !v)}
+                title={drawerWide ? (lang === 'zh' ? '收起面板宽度' : 'Narrow panel') : (lang === 'zh' ? '加宽面板' : 'Widen panel')}
+                aria-label={drawerWide ? (lang === 'zh' ? '收起面板宽度' : 'Narrow panel') : (lang === 'zh' ? '加宽面板' : 'Widen panel')}
+                className="inline-flex h-8 w-8 items-center justify-center rounded-md text-[var(--fh-text-secondary)] transition-colors hover:bg-[var(--fh-surface-hover)] hover:text-[var(--fh-text)] focus:outline-none"
+              >
+                {drawerWide ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
+              </button>
+              <button
+                type="button"
+                onClick={() => setThemePref(themePref === 'system' ? 'light' : themePref === 'light' ? 'dark' : 'system')}
+                title={lang === 'zh' ? `主题：${themePref === 'system' ? '跟随系统' : themePref === 'dark' ? '深色' : '浅色'}（点击切换）` : `Theme: ${themePref === 'system' ? 'System' : themePref === 'dark' ? 'Dark' : 'Light'} (click to switch)`}
+                aria-label={lang === 'zh' ? '切换主题' : 'Switch theme'}
+                className="inline-flex h-8 w-8 items-center justify-center rounded-md text-[var(--fh-text-secondary)] transition-colors hover:bg-[var(--fh-surface-hover)] hover:text-[var(--fh-text)] focus:outline-none"
+              >
+                {themePref === 'system' ? <Monitor className="h-4 w-4" /> : themePref === 'dark' ? <Moon className="h-4 w-4" /> : <Sun className="h-4 w-4" />}
+              </button>
+              <button
+                type="button"
+                onClick={() => setCopilotOpen(false)}
+                title={lang === 'zh' ? '收起智能体面板' : 'Collapse agent panel'}
+                aria-label={lang === 'zh' ? '收起智能体面板' : 'Collapse agent panel'}
+                className="inline-flex h-8 w-8 items-center justify-center rounded-md text-[var(--fh-text-secondary)] transition-colors hover:bg-[var(--fh-surface-hover)] hover:text-[var(--fh-text)] focus:outline-none"
+              >
+                <X className="h-[18px] w-[18px]" />
+              </button>
+            </div>
           </div>
           {/* 内容滚动区 */}
           <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-4">
@@ -2254,17 +2266,7 @@ export default function StockAnalysisPage() {
               <p className="mx-auto mt-2 max-w-sm text-sm text-[var(--fh-text-secondary)]">
                 {t.stockDetail.debateDesc}
               </p>
-              <div className="mt-6 flex flex-wrap justify-center gap-2">
-                <button type="button" onClick={() => { setDebateMode('parallel'); handleStartDebate('parallel') }} className="rounded-full border border-[var(--fh-border)] bg-[var(--fh-surface)] px-4 py-2 text-sm text-[var(--fh-text)] transition-colors hover:border-[var(--fh-accent)] hover:text-[var(--fh-accent)]">
-                  {lang === 'zh' ? '并行分析 · 多空同时研判，经理汇总' : 'Parallel · bull vs bear, manager decides'}
-                </button>
-                <button type="button" onClick={() => { setDebateMode('realtime_debate'); handleStartDebate('realtime_debate') }} className="rounded-full border border-[var(--fh-border)] bg-[var(--fh-surface)] px-4 py-2 text-sm text-[var(--fh-text)] transition-colors hover:border-[var(--fh-accent)] hover:text-[var(--fh-accent)]">
-                  {lang === 'zh' ? '实时辩论 · 多轮交锋，可插话追问' : 'Live debate · multi-round, jump in anytime'}
-                </button>
-                <button type="button" onClick={() => { setDebateMode('quick_analysis'); handleStartDebate('quick_analysis') }} className="rounded-full border border-[var(--fh-border)] bg-[var(--fh-surface)] px-4 py-2 text-sm text-[var(--fh-text)] transition-colors hover:border-[var(--fh-accent)] hover:text-[var(--fh-accent)]">
-                  {lang === 'zh' ? '快速分析 · 单个分析师快速结论' : 'Quick analysis · single analyst verdict'}
-                </button>
-              </div>
+              {renderModeChips('center')}
             </div>
           )}
 
@@ -2293,32 +2295,66 @@ export default function StockAnalysisPage() {
               />
             </div>
           )}
+          {/* 再次分析入口（完成后常驻滚动区末尾，点击模式直接重跑） */}
+          {debateResult && !isStreaming && !debateMutation.isPending && (debateResult.mode ?? 'parallel') === debateMode && (
+            <div className="border-t border-[var(--fh-border)] px-1 pt-4">
+              <p className="text-xs text-[var(--fh-text-secondary)]">
+                {lang === 'zh' ? '再次分析（点击模式直接开始）' : 'Analyze again (click a mode to start)'}
+              </p>
+              {renderModeChips('start')}
+            </div>
+          )}
           </div>
           {/* 自由提问输入框（实时聊天室自带输入框时隐藏） */}
           {!showChatRoom && (
             <form
               onSubmit={(e) => { e.preventDefault(); handleDrawerComposerSend(followUpInput) }}
-              className="shrink-0 border-t border-[var(--fh-border)] px-4 py-3"
+              className="shrink-0 px-4 pb-2 pt-3"
             >
-              <div className="flex items-end gap-2">
-                <MentionInput
-                  value={followUpInput}
-                  onChange={setFollowUpInput}
-                  onSubmit={(v, ms) => handleDrawerComposerSend(v, ms)}
-                  placeholder={lang === 'zh' ? `向智能体提问关于 ${stockName} 的问题…` : `Ask the agents about ${stockName}…`}
-                  disabled={isStreaming}
-                />
-                <button
-                  type="submit"
-                  disabled={!followUpInput.trim() || isStreaming}
-                  aria-label={lang === 'zh' ? '发送' : 'Send'}
-                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[var(--fh-ink-panel)] text-[var(--fh-ink-panel-text)] transition-opacity hover:opacity-90 disabled:opacity-40"
-                >
-                  <ArrowUp className="h-5 w-5" />
-                </button>
+              <div className="rounded-2xl border border-[var(--fh-border)] bg-[var(--fh-surface)] shadow-sm transition-colors focus-within:border-[var(--fh-accent)]">
+                <div className="px-3 pt-2.5">
+                  <MentionInput
+                    value={followUpInput}
+                    onChange={setFollowUpInput}
+                    onSubmit={(v, ms) => handleDrawerComposerSend(v, ms)}
+                    placeholder={lang === 'zh' ? `向智能体提问关于 ${stockName} 的问题…` : `Ask the agents about ${stockName}…`}
+                    disabled={isStreaming}
+                    variant="bare"
+                  />
+                </div>
+                <div className="flex items-center justify-between gap-2 px-3 pb-2 pt-0.5">
+                  <span className="flex min-w-0 items-center gap-1 text-[11px] text-[var(--fh-text-secondary)]">
+                    <AtSign className="h-3.5 w-3.5 shrink-0" />
+                    <span className="truncate">{lang === 'zh' ? '输入 @ 提及智能体 · Enter 发送' : 'Type @ to mention · Enter to send'}</span>
+                  </span>
+                  <button
+                    type="submit"
+                    disabled={!followUpInput.trim() || isStreaming}
+                    aria-label={lang === 'zh' ? '发送' : 'Send'}
+                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--fh-ink-panel)] text-[var(--fh-ink-panel-text)] transition-opacity hover:opacity-90 disabled:opacity-40"
+                  >
+                    <ArrowUp className="h-4 w-4" />
+                  </button>
+                </div>
               </div>
             </form>
           )}
+          {/* 状态条：上下文 + 轮次进度/状态 */}
+          <div className="flex items-center justify-between gap-3 border-t border-[var(--fh-border)] px-4 py-1.5 text-[11px] text-[var(--fh-text-secondary)]">
+            <span className="truncate">{stockName} · {stockCode}</span>
+            {currentRound ? (
+              <span className="flex shrink-0 items-center gap-2">
+                <span className="h-1 w-24 overflow-hidden rounded-full bg-[var(--fh-border)]">
+                  <span className="block h-full rounded-full bg-[var(--fh-accent)] transition-all" style={{ width: `${Math.min(100, Math.round((currentRound.round / currentRound.maxRounds) * 100))}%` }} />
+                </span>
+                {currentRound.round}/{currentRound.maxRounds} {lang === 'zh' ? '轮' : 'rounds'}
+              </span>
+            ) : isStreaming ? (
+              <span className="flex shrink-0 items-center gap-1.5"><Loader2 className="h-3 w-3 animate-spin" />{lang === 'zh' ? '分析进行中' : 'Analyzing'}</span>
+            ) : (
+              <span className="shrink-0">{debateResult ? (lang === 'zh' ? '分析完成' : 'Done') : (lang === 'zh' ? '待开始' : 'Ready')}</span>
+            )}
+          </div>
         </div>
         </aside>
         <div className="min-w-0 space-y-6">
@@ -2638,7 +2674,7 @@ export default function StockAnalysisPage() {
         title={copilotOpen ? (lang === 'zh' ? '收起智能体面板' : 'Collapse agent panel') : (lang === 'zh' ? '展开智能体辩论' : 'Open agent debate panel')}
         aria-label={copilotOpen ? (lang === 'zh' ? '收起智能体面板' : 'Collapse agent panel') : (lang === 'zh' ? '展开智能体辩论' : 'Open agent debate panel')}
         aria-expanded={copilotOpen}
-        className={`fixed bottom-6 z-[60] flex h-14 w-14 items-center justify-center rounded-full bg-[var(--fh-ink-panel)] text-[var(--fh-ink-panel-text)] shadow-xl transition-all hover:scale-105 focus:outline-none ${copilotOpen ? 'right-[calc(92vw+12px)] md:right-[532px]' : 'right-6'}`}
+        className={`fixed bottom-6 z-[60] flex h-14 w-14 items-center justify-center rounded-full bg-[var(--fh-ink-panel)] text-[var(--fh-ink-panel-text)] shadow-xl transition-all hover:scale-105 focus:outline-none ${copilotOpen ? (drawerWide ? 'right-[calc(96vw+12px)] md:right-[892px]' : 'right-[calc(92vw+12px)] md:right-[532px]') : 'right-6'}`}
       >
         {copilotOpen ? <X className="h-6 w-6" /> : <Bot className="h-6 w-6" />}
         {isStreaming && (

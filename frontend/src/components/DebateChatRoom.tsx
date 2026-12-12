@@ -2,7 +2,7 @@ import React, { useState, useRef, useEffect, useCallback } from 'react'
 import { 
   Send, User, TrendingUp, TrendingDown, Briefcase, 
   Loader2, Bot, History, Trash2, Search, ChevronDown,
-  CheckCircle2, Clock, ListChecks, PlayCircle, XCircle, Plus
+  CheckCircle2, Clock, ListChecks, PlayCircle, XCircle, Plus, ArrowUp
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import ReactMarkdown from 'react-markdown'
@@ -44,6 +44,7 @@ export interface ChatMessage {
   timestamp: Date
   round?: number
   isStreaming?: boolean
+  durationMs?: number // 本地测量的回复耗时（统计行展示）
   searchPlan?: SearchPlan // 关联的搜索计划
   searchStatus?: 'pending' | 'executing' | 'completed' | 'cancelled'
 }
@@ -240,13 +241,13 @@ const ChatBubble: React.FC<{
           "flex items-center gap-2 mb-1 text-xs",
           isRight ? "flex-row-reverse" : "flex-row"
         )}>
-          <span className="font-medium text-gray-600">{config.name}</span>
+          <span className="font-medium text-[var(--fh-text-secondary)]">{config.name}</span>
           {message.round && (
-            <span className="px-1.5 py-0.5 rounded bg-gray-100 text-gray-500 text-[10px]">
+            <span className="px-1.5 py-0.5 rounded bg-[var(--fh-surface-muted)] text-[var(--fh-text-secondary)] text-[10px]">
               {t.debateRoom.roundPrefix}{message.round}{t.debateRoom.roundSuffix}
             </span>
           )}
-          <span className="text-gray-400">
+          <span className="text-[var(--fh-text-secondary)] opacity-70">
             {message.timestamp.toLocaleTimeString(t.debateRoom.roundPrefix === '第' ? 'zh-CN' : 'en-US', { hour: '2-digit', minute: '2-digit' })}
           </span>
         </div>
@@ -255,14 +256,11 @@ const ChatBubble: React.FC<{
         <div className={cn(
           "rounded-2xl px-4 py-2.5 shadow-sm border",
           isRight 
-            ? "bg-blue-500 text-white rounded-tr-sm border-blue-400" 
-            : `bg-white ${config.borderColor} rounded-tl-sm`
+            ? "bg-[var(--fh-surface-muted)] text-[var(--fh-text)] rounded-tr-sm border-[var(--fh-border)]" 
+            : `bg-[var(--fh-surface)] ${config.borderColor} rounded-tl-sm`
         )}>
           {message.content ? (
-            <div className={cn(
-              "fh-markdown max-w-none",
-              isRight && "fh-markdown-on-dark"
-            )}>
+            <div className="fh-markdown max-w-none">
               <ReactMarkdown remarkPlugins={[remarkGfm]}>
                 {message.content}
               </ReactMarkdown>
@@ -289,6 +287,12 @@ const ChatBubble: React.FC<{
             />
           )}
         </div>
+        {!isRight && message.durationMs != null && !message.isStreaming && (
+          <div className="mt-1 flex items-center gap-1 text-[11px] text-[var(--fh-text-secondary)]">
+            <CheckCircle2 className="h-3 w-3 text-emerald-500" />
+            {(message.durationMs / 1000).toFixed(1)}s
+          </div>
+        )}
       </div>
     </div>
   )
@@ -483,41 +487,26 @@ const DebateChatRoom: React.FC<DebateChatRoomProps> = ({
         </div>
       </div>
       
-      {/* 输入区域 */}
-      <div className="px-4 py-3 bg-white border-t">
-        <div className="flex items-center gap-2">
-          <div className="w-8 h-8 rounded-full bg-blue-500 flex items-center justify-center text-white flex-shrink-0">
-            <User className="w-4 h-4" />
+      {/* 输入区域：盒子式 composer（输入区 + 内嵌工具行） */}
+      <div className="border-t border-[var(--fh-border)] bg-[var(--fh-surface)] px-4 py-3">
+        <div className="rounded-2xl border border-[var(--fh-border)] bg-[var(--fh-surface)] shadow-sm transition-colors focus-within:border-[var(--fh-accent)]">
+          <div className="px-3 pt-2.5">
+            <MentionInput
+              value={inputValue}
+              onChange={setInputValue}
+              onSubmit={handleSendWithMentions}
+              placeholder={isDebating ? t.debateRoom.debateInProgress : t.mentionInput.placeholder}
+              disabled={disabled}
+              variant="bare"
+            />
           </div>
-          <MentionInput
-            value={inputValue}
-            onChange={setInputValue}
-            onSubmit={handleSendWithMentions}
-            placeholder={isDebating ? t.debateRoom.debateInProgress : t.mentionInput.placeholder}
-            disabled={disabled}
-          />
-          <Button
-            onClick={() => handleSendWithMentions(inputValue, pendingMentions)}
-            disabled={!inputValue.trim() || disabled || isDebating}
-            size="icon"
-            className="rounded-full bg-blue-500 hover:bg-blue-600"
-          >
-            <Send className="w-4 h-4" />
-          </Button>
-        </div>
-        
-        {/* 提示和历史按钮 */}
-        <div className="flex items-center justify-between mt-2 ml-10">
-          {isDebating ? (
-            <p className="text-xs text-gray-400">
-              💡 {t.debateRoom.mentionTip}
-            </p>
-          ) : (
-            <p className="text-xs text-gray-400">
-              💡 {t.stockDetail.history === '历史' ? '输入 @ 可以选择智能体或数据源' : 'Enter @ to select agents or data sources'}
-          </p>
-        )}
-          
+          <div className="flex items-center justify-between gap-2 px-3 pb-2 pt-0.5">
+            <span className="min-w-0 truncate text-[11px] text-[var(--fh-text-secondary)]">
+              {isDebating
+                ? `💡 ${t.debateRoom.mentionTip}`
+                : `💡 ${t.stockDetail.history === '历史' ? '输入 @ 可以选择智能体或数据源' : 'Enter @ to select agents or data sources'}`}
+            </span>
+            <div className="flex shrink-0 items-center gap-1.5">
           {/* 历史记录按钮 */}
           {showHistory && historySessions.length > 0 && (
             <div className="relative" ref={historyDropdownRef}>
@@ -580,6 +569,17 @@ const DebateChatRoom: React.FC<DebateChatRoomProps> = ({
               )}
             </div>
           )}
+              <button
+                type="button"
+                onClick={() => handleSendWithMentions(inputValue, pendingMentions)}
+                disabled={!inputValue.trim() || disabled || isDebating}
+                aria-label={t.stockDetail.history === '历史' ? '发送' : 'Send'}
+                className="flex h-8 w-8 items-center justify-center rounded-full bg-[var(--fh-ink-panel)] text-[var(--fh-ink-panel-text)] transition-opacity hover:opacity-90 disabled:opacity-40"
+              >
+                <ArrowUp className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
         </div>
       </div>
     </div>
