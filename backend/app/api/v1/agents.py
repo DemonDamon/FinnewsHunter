@@ -1158,10 +1158,32 @@ async def debate_followup(request: FollowUpRequest):
 
 # ============ 全局智能体（Meta Agent）============
 
+from app.meta_agent.loop import (
+    AGENT_TOOLS_MARKER,
+    MAX_CALLS_PER_ROUND,
+    MAX_TOOL_ROUNDS,
+    build_confirm_payload,
+    build_tool_result_content,
+    execute_tool_calls,
+    extract_agent_tools,
+    split_calls_by_level,
+    summarize_result,
+    validate_tool_calls,
+)
+from app.meta_agent.tools import REGISTRY, ToolContext
+
 class MetaAgentMessage(BaseModel):
     """全局助手对话历史条目"""
     role: str
     content: str
+
+
+class ConfirmedToolCall(BaseModel):
+    """用户在确认卡上已确认执行的单个写工具调用"""
+    model_config = {"extra": "forbid"}
+
+    name: str
+    arguments: Dict[str, Any] = {}
 
 
 class MetaAgentChatRequest(BaseModel):
@@ -1169,6 +1191,7 @@ class MetaAgentChatRequest(BaseModel):
     message: str = Field(..., min_length=1, max_length=4000)
     context: Optional[Dict[str, Any]] = None
     history: Optional[List[MetaAgentMessage]] = None
+    confirmed_tool_calls: Optional[List[ConfirmedToolCall]] = None
 
 
 _META_AGENT_SYSTEM = """你是 FinnewsHunter 的全局智能体（Meta Agent），一个 agent-first 金融资讯系统的顶层助手。
@@ -1200,10 +1223,19 @@ _META_AGENT_SYSTEM = """你是 FinnewsHunter 的全局智能体（Meta Agent）�
   debate.max_rounds（1~10 的整数）、crawl.auto_refresh_seconds（>=10 的秒数）
 - {"type": "reload_page"} 刷新当前页面
 
+你需要查数据时（新闻数量、个股概况、情感、行情、新闻内容等），先用一句话前导说明你要查什么，
+然后输出一个 agent-tools 代码块（JSON 数组，每轮最多 3 个调用），输出后停止本轮等待后端回灌结果：
+```agent-tools
+[{"name": "count_stock_news", "arguments": {"stock_code": "SH600519", "days": 30}}]
+```
+可用工具清单（含参数 schema）见系统提示中「可用工具」一节；工具名与参数须严格按清单填写。
+
 规则：
 - 只有用户明确要求改变状态时才发出动作；闲聊或咨询类问题不要发动作。
 - 发出动作时，在正文里用一句话说明你将要做什么。
-- 上下文 JSON 里没有的数据不要编造；可以说明你当前能看到哪些信息、建议用户去哪个页面查看。
+- 没有工具结果支撑的数字不要编造；工具结果为空或不足时，明说「库里暂无足够数据」，可建议用户去哪个页面查看或触发爬取。
+- 用户问「最近」时写明时间窗：同时给出近 7 天、近 30 天等对应窗口的数字，不要只报一个不带窗口的数字。
+- 名称类问题先用 resolve_stock 落地为代码再查数；上下文 JSON 的 stockCode 是默认标的，缺省参数优先用它。
 - 回答简洁，用中文（除非上下文 language 为 en）。
 """
 
@@ -1291,19 +1323,54 @@ def _validate_meta_actions(raw: Any) -> List[Dict[str, Any]]:
     return out
 
 
+def _build_meta_tools_catalog(registry: Dict[str, Any]) -> str:
+    """Render the tool catalog (name + description + args schema) for the system prompt."""
+    lines = []
+    for spec in registry.values():
+        schema = dict(spec.args_model.model_json_schema())
+        schema.pop("$defs", None)
+        schema.pop("title", None)
+        lines.append(
+            f"- {spec.name}（{spec.level}）：{spec.description} "
+            f"参数：{json.dumps(schema, ensure_ascii=False)}"
+        )
+    return "\n".join(lines)
+
+
+def _strip_fenced_block(text: str, marker: str) -> str:
+    """Remove every fenced block introduced by marker, keeping surrounding text."""
+    while marker in text:
+        before, rest = text.split(marker, 1)
+        after = rest.split("```", 1)[1] if "```" in rest else ""
+        text = before + after
+    return text
+
+
 async def generate_meta_agent_stream(
     message: str,
     context: Optional[Dict[str, Any]],
     history: Optional[List[MetaAgentMessage]],
     llm_provider,
+    *,
+    db=None,
+    tool_registry=None,
+    confirmed_tool_calls=None,
 ) -> AsyncGenerator[str, None]:
-    """全局助手流式回复；正文增量输出，末尾 agent-actions 块被拦截解析为独立 actions 事件。"""
+    """全局助手流式回复：agent-tools 工具循环回灌结果，最终回答增量输出，末尾 agent-actions 解析为独立 actions 事件。"""
     def sse_event(event_type: str, data: Dict) -> str:
         return f"event: {event_type}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
 
+    registry = tool_registry if tool_registry is not None else REGISTRY
     yield sse_event("start", {})
 
-    system = _META_AGENT_SYSTEM + "\n\n当前上下文（JSON）：\n" + json.dumps(context or {}, ensure_ascii=False)[:3000]
+    tools_catalog = _build_meta_tools_catalog(registry)
+    system = (
+        _META_AGENT_SYSTEM
+        + "\n\n可用工具（agent-tools，每轮最多调用 3 个）：\n"
+        + tools_catalog
+        + "\n\n当前上下文（JSON）：\n"
+        + json.dumps(context or {}, ensure_ascii=False)[:3000]
+    )
     messages: List[Dict[str, str]] = [{"role": "system", "content": system}]
     for item in (history or [])[-10:]:
         if item.role in ("user", "assistant") and item.content:
@@ -1311,32 +1378,215 @@ async def generate_meta_agent_stream(
     messages.append({"role": "user", "content": message})
 
     marker = "```agent-actions"
-    full = ""
-    emitted = 0
-    try:
-        for chunk in llm_provider.stream(messages):
-            full += chunk
-            if marker in full:
-                visible = full.split(marker)[0]
-            else:
-                # 留出尾部安全区，避免 agent-actions 标记被拆在两个 chunk 里漏检
-                visible = full[: max(emitted, len(full) - 20)] if len(full) > 20 else ""
-            if len(visible) > emitted:
-                yield sse_event("chunk", {"content": visible[emitted:]})
-                emitted = len(visible)
-            await asyncio.sleep(0)
+    ctx = ToolContext(db=db)
 
-        visible_end = full.split(marker)[0] if marker in full else full
-        if len(visible_end) > emitted:
-            yield sse_event("chunk", {"content": visible_end[emitted:]})
+    if confirmed_tool_calls:
+        raw_confirmed: List[Dict[str, Any]] = []
+        for item in confirmed_tool_calls:
+            if isinstance(item, dict):
+                raw_confirmed.append(
+                    {"name": item.get("name"), "arguments": item.get("arguments") or {}}
+                )
+            else:
+                raw_confirmed.append(
+                    {
+                        "name": getattr(item, "name", None),
+                        "arguments": getattr(item, "arguments", None) or {},
+                    }
+                )
+        valid_confirmed: List[Any] = []
+        rejected_confirmed: List[Dict[str, Any]] = []
+        for raw_item in raw_confirmed:
+            single_valid, single_rejected = validate_tool_calls([raw_item], registry)
+            valid_confirmed.extend(single_valid)
+            rejected_confirmed.extend(single_rejected)
+        for idx, call in enumerate(valid_confirmed):
+            call.id = f"tc-{idx}"
+        for call in valid_confirmed:
+            yield sse_event(
+                "tool_call",
+                {
+                    "id": call.id,
+                    "name": call.name,
+                    "arguments": call.arguments,
+                    "level": call.level,
+                },
+            )
+        confirmed_results = await execute_tool_calls(ctx, valid_confirmed, registry)
+        for call, res in zip(valid_confirmed, confirmed_results):
+            yield sse_event(
+                "tool_result",
+                {
+                    "id": call.id,
+                    "name": call.name,
+                    "ok": bool(res.get("ok")),
+                    "summary": summarize_result(call.name, res),
+                },
+            )
+        rejected_confirmed_results = [
+            {
+                "id": f"tc-rejected-{idx}",
+                "name": item.get("name"),
+                "ok": False,
+                "error": item.get("error"),
+            }
+            for idx, item in enumerate(rejected_confirmed)
+        ]
+        messages.append({"role": "assistant", "content": "用户已确认，工具已执行，结果如下。"})
+        messages.append(
+            {
+                "role": "user",
+                "content": "用户已确认执行以下工具，执行结果如下：\n"
+                + build_tool_result_content(
+                    confirmed_results + rejected_confirmed_results
+                ),
+            }
+        )
+
+    def collect() -> str:
+        return "".join(chunk for chunk in llm_provider.stream(messages))
+
+    final_text = ""
+    try:
+        for round_idx in range(MAX_TOOL_ROUNDS):
+            text = collect()
+            raw_calls = extract_agent_tools(text)
+            if raw_calls is None:
+                final_text = text
+                break
+            preamble = text.split(AGENT_TOOLS_MARKER)[0].strip()
+            if preamble:
+                yield sse_event("chunk", {"content": preamble + "\n"})
+            valid, rejected = validate_tool_calls(
+                raw_calls[:MAX_CALLS_PER_ROUND], registry
+            )
+            if not valid:
+                messages.append(
+                    {"role": "assistant", "content": preamble or "调用工具"}
+                )
+                messages.append(
+                    {
+                        "role": "user",
+                        "content": (
+                            f"工具调用不合法({rejected})，请修正参数后重新输出 "
+                            "agent-tools 块，或直接给出最终回答。"
+                        ),
+                    }
+                )
+                continue
+            for idx, call in enumerate(valid):
+                call.id = f"t{round_idx}-{idx}"
+            read_calls, write_calls = split_calls_by_level(valid)
+            if write_calls:
+                if read_calls:
+                    for call in read_calls:
+                        yield sse_event(
+                            "tool_call",
+                            {
+                                "id": call.id,
+                                "name": call.name,
+                                "arguments": call.arguments,
+                                "level": call.level,
+                            },
+                        )
+                    read_results = await execute_tool_calls(ctx, read_calls, registry)
+                    for call, res in zip(read_calls, read_results):
+                        yield sse_event(
+                            "tool_result",
+                            {
+                                "id": call.id,
+                                "name": call.name,
+                                "ok": bool(res.get("ok")),
+                                "summary": summarize_result(call.name, res),
+                            },
+                        )
+                    rejected_read_results = [
+                        {
+                            "id": f"t{round_idx}-rejected-{idx}",
+                            "name": item.get("name"),
+                            "ok": False,
+                            "error": item.get("error"),
+                        }
+                        for idx, item in enumerate(rejected)
+                    ]
+                    messages.append(
+                        {"role": "assistant", "content": preamble or "调用工具"}
+                    )
+                    messages.append(
+                        {
+                            "role": "user",
+                            "content": build_tool_result_content(
+                                read_results + rejected_read_results
+                            ),
+                        }
+                    )
+                elif not preamble:
+                    yield sse_event(
+                        "chunk",
+                        {"content": "这一步需要你先确认，我不会自动执行。\n"},
+                    )
+                yield sse_event("confirm_required", build_confirm_payload(write_calls))
+                yield sse_event("complete", {"success": True, "pending_confirm": True})
+                return
+            for call in valid:
+                yield sse_event(
+                    "tool_call",
+                    {
+                        "id": call.id,
+                        "name": call.name,
+                        "arguments": call.arguments,
+                        "level": call.level,
+                    },
+                )
+            results = await execute_tool_calls(ctx, valid, registry)
+            for call, res in zip(valid, results):
+                yield sse_event(
+                    "tool_result",
+                    {
+                        "id": call.id,
+                        "name": call.name,
+                        "ok": bool(res.get("ok")),
+                        "summary": summarize_result(call.name, res),
+                    },
+                )
+            rejected_results = [
+                {
+                    "id": f"t{round_idx}-rejected-{idx}",
+                    "name": item.get("name"),
+                    "ok": False,
+                    "error": item.get("error"),
+                }
+                for idx, item in enumerate(rejected)
+            ]
+            messages.append({"role": "assistant", "content": preamble or "调用工具"})
+            messages.append(
+                {
+                    "role": "user",
+                    "content": build_tool_result_content(results + rejected_results),
+                }
+            )
+        else:
+            messages.append(
+                {
+                    "role": "user",
+                    "content": "工具轮次已用尽，请立即基于已有结果给出最终回答，不要再调用工具。",
+                }
+            )
+            final_text = collect()
 
         actions: List[Dict[str, Any]] = []
-        if marker in full:
-            block = full.split(marker, 1)[1].split("```")[0].strip()
+        if marker in final_text:
+            block = final_text.split(marker, 1)[1].split("```")[0].strip()
             try:
                 actions = _validate_meta_actions(json.loads(block))
             except Exception:
                 actions = []
+
+        visible = _strip_fenced_block(final_text, AGENT_TOOLS_MARKER)
+        visible = visible.split(marker)[0] if marker in visible else visible
+        for start in range(0, len(visible), 40):
+            yield sse_event("chunk", {"content": visible[start : start + 40]})
+            await asyncio.sleep(0)
         if actions:
             yield sse_event("actions", {"actions": actions})
         yield sse_event("complete", {"success": True})
@@ -1346,11 +1596,18 @@ async def generate_meta_agent_stream(
 
 
 @router.post("/meta-agent/chat")
-async def meta_agent_chat(request: MetaAgentChatRequest):
-    """全局助手对话（SSE）：模型回复以 chunk 增量下发，结构化动作以 actions 事件下发。"""
+async def meta_agent_chat(request: MetaAgentChatRequest, db: AsyncSession = Depends(get_db)):
+    """全局助手对话（SSE）：正文以 chunk 下发，工具调用以 tool_call/tool_result 下发，动作以 actions 事件下发。"""
     llm_provider = get_llm_provider()
     return StreamingResponse(
-        generate_meta_agent_stream(request.message, request.context, request.history, llm_provider),
+        generate_meta_agent_stream(
+            request.message,
+            request.context,
+            request.history,
+            llm_provider,
+            db=db,
+            confirmed_tool_calls=request.confirmed_tool_calls,
+        ),
         media_type="text/event-stream",
         headers={
             "Cache-Control": "no-cache",

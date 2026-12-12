@@ -671,6 +671,68 @@ class TargetedCrawlStatus(BaseModel):
     completed_at: Optional[str] = None
 
 
+async def start_targeted_crawl_for_stock(db, code, stock_name, days) -> dict:
+    """Create a targeted crawl task for a normalized stock code.
+
+    The caller is responsible for normalizing ``code`` (the route keeps its
+    historical SH/SZ normalization; meta-agent tools pass the code returned
+    by ``normalize_stock_code``). Returns a plain dict with the same fields
+    as ``TargetedCrawlResponse`` so the route can forward it unchanged.
+    """
+    # Check for an already running task for this stock.
+    running_task = await db.execute(
+        select(CrawlTask).where(
+            and_(
+                CrawlTask.mode == CrawlMode.TARGETED,
+                CrawlTask.status.in_([TaskStatus.PENDING, TaskStatus.RUNNING]),
+                text("config->>'stock_code' = :stock_code").bindparams(stock_code=code)
+            )
+        ).order_by(desc(CrawlTask.created_at)).limit(1)
+    )
+    existing_task = running_task.scalar_one_or_none()
+
+    if existing_task:
+        return {
+            "success": False,
+            "message": f"该股票已有正在进行的爬取任务 (ID: {existing_task.id})",
+            "task_id": existing_task.id,
+            "celery_task_id": existing_task.celery_task_id,
+        }
+
+    logger.info(f"触发定向爬取任务: {stock_name}({code}), 时间范围: {days}天")
+
+    # Create the task record first (PENDING) so polling sees it immediately.
+    task_record = CrawlTask(
+        mode=CrawlMode.TARGETED,
+        status=TaskStatus.PENDING,
+        source="targeted",
+        config={
+            "stock_code": code,
+            "stock_name": stock_name,
+            "days": days,
+        },
+    )
+    db.add(task_record)
+    await db.commit()
+    await db.refresh(task_record)
+
+    # Trigger the Celery task, passing the task record id.
+    celery_task = targeted_stock_crawl_task.apply_async(
+        args=(code, stock_name, days, task_record.id)
+    )
+
+    # Persist the celery task id.
+    task_record.celery_task_id = celery_task.id
+    await db.commit()
+
+    return {
+        "success": True,
+        "message": f"定向爬取任务已启动: {stock_name}({code})",
+        "task_id": task_record.id,
+        "celery_task_id": celery_task.id,
+    }
+
+
 @router.post("/{stock_code}/targeted-crawl", response_model=TargetedCrawlResponse)
 async def start_targeted_crawl(
     stock_code: str,
@@ -679,7 +741,7 @@ async def start_targeted_crawl(
 ):
     """
     触发定向爬取任务
-    
+
     - **stock_code**: 股票代码（如 SH600519）
     - **stock_name**: 股票名称（如 贵州茅台）
     - **days**: 搜索时间范围（默认30天）
@@ -689,60 +751,12 @@ async def start_targeted_crawl(
         code = stock_code.upper()
         if not (code.startswith("SH") or code.startswith("SZ")):
             code = f"SH{code}" if code.startswith("6") else f"SZ{code}"
-        
-        # 检查是否有正在运行的任务
-        running_task = await db.execute(
-            select(CrawlTask).where(
-                and_(
-                    CrawlTask.mode == CrawlMode.TARGETED,
-                    CrawlTask.status.in_([TaskStatus.PENDING, TaskStatus.RUNNING]),
-                    text("config->>'stock_code' = :stock_code").bindparams(stock_code=code)
-                )
-            ).order_by(desc(CrawlTask.created_at)).limit(1)
+
+        result = await start_targeted_crawl_for_stock(
+            db, code, request.stock_name, request.days
         )
-        existing_task = running_task.scalar_one_or_none()
-        
-        if existing_task:
-            return TargetedCrawlResponse(
-                success=False,
-                message=f"该股票已有正在进行的爬取任务 (ID: {existing_task.id})",
-                task_id=existing_task.id,
-                celery_task_id=existing_task.celery_task_id
-            )
-        
-        logger.info(f"触发定向爬取任务: {request.stock_name}({code}), 时间范围: {request.days}天")
-        
-        # 先在数据库中创建任务记录（PENDING状态），这样前端轮询时能立即看到
-        task_record = CrawlTask(
-            mode=CrawlMode.TARGETED,
-            status=TaskStatus.PENDING,
-            source="targeted",
-            config={
-                "stock_code": code,
-                "stock_name": request.stock_name,
-                "days": request.days,
-            },
-        )
-        db.add(task_record)
-        await db.commit()
-        await db.refresh(task_record)
-        
-        # 触发 Celery 任务，传入任务记录ID
-        celery_task = targeted_stock_crawl_task.apply_async(
-            args=(code, request.stock_name, request.days, task_record.id)
-        )
-        
-        # 更新 celery_task_id
-        task_record.celery_task_id = celery_task.id
-        await db.commit()
-        
-        return TargetedCrawlResponse(
-            success=True,
-            message=f"定向爬取任务已启动: {request.stock_name}({code})",
-            task_id=task_record.id,
-            celery_task_id=celery_task.id
-        )
-    
+        return TargetedCrawlResponse(**result)
+
     except Exception as e:
         logger.error(f"Failed to start targeted crawl for {stock_code}: {e}")
         raise HTTPException(status_code=500, detail=str(e))

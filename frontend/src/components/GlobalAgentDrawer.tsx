@@ -17,6 +17,7 @@ import { cn } from '@/lib/utils'
 import { llmApi } from '@/lib/api-client'
 import { useAppearanceMode, useThemePreference, applyThemePreference, type ThemePreference } from '@/theme/appearance'
 import { useLanguageStore } from '@/store/useLanguageStore'
+import { ToolCallCard, toolLabelZh, type ToolCallView } from '@/components/meta-agent/ToolCallCard'
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000/api/v1'
 
@@ -32,6 +33,13 @@ interface ActionResult {
   ok: boolean
 }
 
+interface PendingConfirmCall {
+  id: string
+  name: string
+  arguments: Record<string, unknown>
+  level: string
+}
+
 interface UiMessage {
   id: string
   role: 'user' | 'assistant'
@@ -39,7 +47,16 @@ interface UiMessage {
   streaming?: boolean
   durationMs?: number
   actionResults?: ActionResult[]
+  toolCalls?: ToolCallView[]
+  pendingConfirm?: PendingConfirmCall[]
   createdAt: Date
+}
+
+function formatConfirmArgs(args: Record<string, unknown>): string {
+  return Object.entries(args)
+    .map(([key, value]) => `${key}=${value !== null && typeof value === 'object' ? JSON.stringify(value) : String(value)}`)
+    .join(' · ')
+    .slice(0, 80)
 }
 
 interface SettingsSummary {
@@ -178,7 +195,10 @@ export default function GlobalAgentDrawer() {
   )
 
   const send = useCallback(
-    async (rawText: string) => {
+    async (
+      rawText: string,
+      opts?: { confirmedToolCalls?: { name: string; arguments: Record<string, unknown> }[] },
+    ) => {
       const text = rawText.trim()
       if (!text || sendingRef.current) return
       const asstId = `a-${Date.now()}`
@@ -213,7 +233,7 @@ export default function GlobalAgentDrawer() {
         const resp = await fetch(`${API_BASE_URL}/agents/meta-agent/chat`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ message: text, context, history }),
+          body: JSON.stringify({ message: text, context, history, confirmed_tool_calls: opts?.confirmedToolCalls }),
           signal: controller.signal,
         })
         if (!resp.ok || !resp.body) throw new Error(`HTTP ${resp.status}`)
@@ -231,6 +251,52 @@ export default function GlobalAgentDrawer() {
             setMessages(prev => prev.map(m => (m.id === asstId ? { ...m, content: m.content + delta } : m)))
           } else if (eventType === 'actions' && Array.isArray(data?.actions)) {
             pendingActions = data.actions as AgentAction[]
+          } else if (eventType === 'tool_call' && typeof data?.id === 'string' && typeof data?.name === 'string') {
+            const call: ToolCallView = {
+              id: data.id,
+              name: data.name,
+              arguments:
+                data.arguments && typeof data.arguments === 'object' && !Array.isArray(data.arguments)
+                  ? (data.arguments as Record<string, unknown>)
+                  : undefined,
+              level: typeof data.level === 'string' ? data.level : undefined,
+              status: 'running',
+            }
+            setMessages(prev =>
+              prev.map(m => {
+                if (m.id !== asstId || m.toolCalls?.some(c => c.id === call.id)) return m
+                return { ...m, toolCalls: [...(m.toolCalls ?? []), call] }
+              }),
+            )
+          } else if (eventType === 'tool_result' && typeof data?.id === 'string') {
+            const resultId: string = data.id
+            const ok = data?.ok === true
+            const summary = typeof data?.summary === 'string' ? data.summary : undefined
+            setMessages(prev =>
+              prev.map(m =>
+                m.id === asstId && m.toolCalls
+                  ? {
+                      ...m,
+                      toolCalls: m.toolCalls.map(c =>
+                        c.id === resultId ? { ...c, status: ok ? 'done' : 'error', summary: summary ?? c.summary } : c,
+                      ),
+                    }
+                  : m,
+              ),
+            )
+          } else if (eventType === 'confirm_required' && Array.isArray(data?.calls)) {
+            const calls: PendingConfirmCall[] = data.calls
+              .filter((c: any) => c && typeof c.name === 'string')
+              .map((c: any, idx: number) => ({
+                id: typeof c.id === 'string' ? c.id : `confirm-${idx}`,
+                name: c.name,
+                arguments:
+                  c.arguments && typeof c.arguments === 'object' && !Array.isArray(c.arguments)
+                    ? (c.arguments as Record<string, unknown>)
+                    : {},
+                level: typeof c.level === 'string' ? c.level : 'write',
+              }))
+            setMessages(prev => prev.map(m => (m.id === asstId ? { ...m, pendingConfirm: calls } : m)))
           } else if (eventType === 'error') {
             streamError = String(data?.message || '回复失败')
           }
@@ -295,8 +361,13 @@ export default function GlobalAgentDrawer() {
   }, [])
 
   const suggestions = zh
-    ? ['把界面切换到深色主题', '把默认模型换成 deepseek-v4.1-flash', '打开贵州茅台的个股分析', '跳转到设置页看看']
-    : ['Switch to dark theme', 'Change default model to deepseek-v4.1-flash', 'Open Kweichow Moutai analysis', 'Go to settings']
+    ? ['贵州茅台最近有多少条新闻？', '查一下 SH600519 的个股概览', '打开贵州茅台的个股分析', '把界面切换到深色主题']
+    : [
+        'How many recent news items does Kweichow Moutai have?',
+        'Show the overview for SH600519',
+        'Open Kweichow Moutai analysis',
+        'Switch to dark theme',
+      ]
 
   const timeLabel = (d: Date) =>
     d.toLocaleTimeString(zh ? 'zh-CN' : 'en-US', { hour: '2-digit', minute: '2-digit' })
@@ -369,8 +440,8 @@ export default function GlobalAgentDrawer() {
                 </p>
                 <p className="mx-auto mt-2 max-w-sm text-sm text-[var(--fh-text-secondary)]">
                   {zh
-                    ? '我能感知你所在的页面，并直接帮你改设置、切主题、跳转页面、打开个股分析。'
-                    : 'I can see your current page and change settings, themes, navigation and stock pages for you.'}
+                    ? '我能感知你所在的页面，还能直接查个股新闻数量与行情、搜新闻、看情感趋势，并帮你改设置/切主题/跳页面。'
+                    : 'I can see your current page, check stock news counts and quotes, search news, view sentiment trends, and change settings, themes or pages for you.'}
                 </p>
                 <div className="mt-6 flex flex-wrap justify-center gap-2">
                   {suggestions.map(text => (
@@ -424,6 +495,64 @@ export default function GlobalAgentDrawer() {
                           </div>
                         )}
                       </div>
+                      {message.toolCalls && message.toolCalls.length > 0 && (
+                        <div className="mt-1.5 flex w-full flex-col gap-1">
+                          {message.toolCalls.map(call => (
+                            <ToolCallCard key={call.id} call={call} zh={zh} />
+                          ))}
+                        </div>
+                      )}
+                      {message.pendingConfirm && message.pendingConfirm.length > 0 && (
+                        <div className="mt-1.5 w-full max-w-[340px] rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-2 text-[11px] text-amber-900">
+                          <div className="font-medium">{zh ? '需要你确认后执行' : 'Confirmation required'}</div>
+                          <ul className="mt-1 space-y-0.5">
+                            {message.pendingConfirm.map(call => (
+                              <li key={call.id} className="flex min-w-0 items-baseline gap-1.5">
+                                <span className="shrink-0 font-medium">{zh ? toolLabelZh(call.name) : call.name}</span>
+                                <span className="min-w-0 truncate">{formatConfirmArgs(call.arguments)}</span>
+                              </li>
+                            ))}
+                          </ul>
+                          <div className="mt-2 flex gap-1.5">
+                            <button
+                              type="button"
+                              disabled={message.streaming}
+                              onClick={() => {
+                                const pending = message.pendingConfirm ?? []
+                                setMessages(prev =>
+                                  prev.map(m => (m.id === message.id ? { ...m, pendingConfirm: undefined } : m)),
+                                )
+                                void send(
+                                  '确认执行：' +
+                                    pending.map(c => (zh ? toolLabelZh(c.name) : c.name)).join('、'),
+                                  {
+                                    confirmedToolCalls: pending.map(({ name, arguments: args }) => ({
+                                      name,
+                                      arguments: args,
+                                    })),
+                                  },
+                                )
+                              }}
+                              className="rounded-md bg-amber-600 px-2.5 py-1 font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-40"
+                            >
+                              {zh ? '确认执行' : 'Confirm'}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={message.streaming}
+                              onClick={() => {
+                                setMessages(prev =>
+                                  prev.map(m => (m.id === message.id ? { ...m, pendingConfirm: undefined } : m)),
+                                )
+                                void send('取消执行刚才的操作')
+                              }}
+                              className="rounded-md border border-amber-300 bg-white px-2.5 py-1 text-amber-800 transition-opacity hover:opacity-90 disabled:opacity-40"
+                            >
+                              {zh ? '取消' : 'Cancel'}
+                            </button>
+                          </div>
+                        </div>
+                      )}
                       {message.actionResults && message.actionResults.length > 0 && (
                         <div className="mt-1.5 flex flex-wrap gap-1.5">
                           {message.actionResults.map((r, i) => (
@@ -469,7 +598,7 @@ export default function GlobalAgentDrawer() {
                   type="text"
                   value={input}
                   onChange={e => setInput(e.target.value)}
-                  placeholder={zh ? '问任何事，或让我改设置/切主题/跳页面…' : 'Ask anything, or ask me to change settings / theme / page…'}
+                  placeholder={zh ? '问任何事，或让我查新闻/改设置/跳页面…' : 'Ask anything, or ask me to change settings / theme / page…'}
                   disabled={sending}
                   className="w-full bg-transparent px-1 py-1 text-sm text-[var(--fh-text)] outline-none transition-opacity placeholder:text-[var(--fh-text-secondary)] disabled:opacity-50"
                 />

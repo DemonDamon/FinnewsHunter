@@ -164,6 +164,9 @@ async def lifespan(app: FastAPI):
             async with AsyncExitStack() as exit_stack:
                 if components.lifespan is not None:
                     await exit_stack.enter_async_context(components.lifespan(app))
+                platform_mcp = getattr(app.state, "platform_mcp", None)
+                if platform_mcp is not None:
+                    await exit_stack.enter_async_context(platform_mcp.lifespan())
                 yield
         finally:
             logger.info("=== FinnewsHunter Research Mode Shutting Down ===")
@@ -419,6 +422,26 @@ if settings.APP_MODE == "research" and settings.RESEARCH_ENABLED:
         app.include_router(research_router, prefix=router_prefix)
     if research_components is not None and research_components.mcp_app is not None:
         app.mount(f"{settings.API_V1_PREFIX}/mcp", research_components.mcp_app)
+    if (
+        research_components is not None
+        and research_components.identity_verifier is not None
+        and settings.RESEARCH_MCP_ALLOWED_HOSTS
+        and settings.RESEARCH_MCP_ALLOWED_ORIGINS
+    ):
+        from datetime import UTC, datetime
+
+        from app.core.database import AsyncSessionLocal
+        from app.mcp.platform_server import create_platform_mcp_app
+
+        platform_mcp = create_platform_mcp_app(
+            session_factory=AsyncSessionLocal,
+            token_verifier=research_components.identity_verifier,
+            clock=lambda: datetime.now(UTC),
+            allowed_hosts=list(settings.RESEARCH_MCP_ALLOWED_HOSTS),
+            allowed_origins=list(settings.RESEARCH_MCP_ALLOWED_ORIGINS),
+        )
+        app.state.platform_mcp = platform_mcp
+        app.mount(f"{settings.API_V1_PREFIX}/mcp-platform", platform_mcp.app)
 
 
 if __name__ == "__main__":
