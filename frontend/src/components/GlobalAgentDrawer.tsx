@@ -92,8 +92,6 @@ export default function GlobalAgentDrawer() {
     if (el) el.scrollTop = el.scrollHeight
   }, [messages])
 
-  const isStockPage = location.pathname.startsWith('/stock/')
-
   const refreshSettingsSummary = useCallback(async () => {
     try {
       const view = (await llmApi.getSettings()) as unknown as Record<string, any>
@@ -314,7 +312,7 @@ export default function GlobalAgentDrawer() {
           aria-expanded={open}
           className={cn(
             'fh-global-fab fixed right-6 z-[60] flex h-14 w-14 items-center justify-center rounded-full bg-[var(--fh-ink-panel)] text-[var(--fh-ink-panel-text)] shadow-xl transition-all hover:scale-105 focus:outline-none',
-            isStockPage ? 'bottom-24' : 'bottom-6',
+            'bottom-6',
           )}
         >
           <Bot className="h-6 w-6" />

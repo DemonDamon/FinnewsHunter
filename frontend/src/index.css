@@ -400,8 +400,57 @@ html.dark .hover\:bg-slate-50:hover {
 
 /* Drawers are floating rounded cards docked with margin; the sheet keeps its own radius. */
 
-/* Either drawer open -> the other drawer's FAB hides (no floating buttons over panels) */
-body:has(aside[aria-label='智能体辩论'].translate-x-0) .fh-global-fab,
-body:has(aside[aria-label='全局助手'][aria-hidden='false']) .fh-stock-fab {
+/* Operator palette follows container width: the docked global agent squeezes
+   the page without changing viewport width, so viewport breakpoints never
+   fire and operator cards overflow each other. Native container queries. */
+.fh-cq {
+  container-type: inline-size;
+}
+.fh-op-grid {
+  display: grid;
+  gap: 0.5rem;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+@container (min-width: 280px) {
+  .fh-op-grid-compact { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@container (min-width: 430px) {
+  .fh-op-grid-compact { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+@container (min-width: 600px) {
+  .fh-op-grid:not(.fh-op-grid-compact) { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+@container (min-width: 640px) {
+  .fh-op-grid-compact { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+}
+
+/* Page split 4/8 follows container width (agent monitor roster/logs):
+   below the threshold columns stack instead of squeezing the roster. */
+.fh-split12 {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1.5rem;
+}
+@container (min-width: 980px) {
+  .fh-split12 { grid-template-columns: repeat(12, minmax(0, 1fr)); }
+  .fh-span4 { grid-column: span 4 / span 4; }
+  .fh-span8 { grid-column: span 8 / span 8; }
+}
+
+/* Settings provider master-detail follows container width: the content
+   column is capped at 820px, and dock-push can shrink it to ~340px, where
+   the 4/8 split crushed the sidebar. Stack below 760px. */
+.fh-provider-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+@container (min-width: 760px) {
+  .fh-provider-split { grid-template-columns: repeat(12, minmax(0, 1fr)); }
+  .fh-provider-side { grid-column: span 4 / span 4; }
+  .fh-provider-detail { grid-column: span 8 / span 8; }
+}
+
+/* Debate drawer open -> global FAB hides (it would float over the panel) */
+body:has(aside[aria-label='智能体辩论'].translate-x-0) .fh-global-fab {
   display: none;
 }

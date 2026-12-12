@@ -1252,6 +1252,20 @@ export default function StockAnalysisPage() {
         </div>
 
         <div className="flex items-center gap-2.5">
+          <button
+            type="button"
+            onClick={() => setCopilotOpen(v => !v)}
+            aria-label={lang === 'zh' ? '智能体辩论' : 'Agent debate'}
+            aria-expanded={copilotOpen}
+            className={copilotOpen
+              ? 'relative inline-flex h-9 w-9 items-center justify-center rounded-lg border border-[var(--fh-accent-border)] bg-[var(--fh-accent-soft)] text-[var(--fh-accent)] focus:outline-none'
+              : 'relative inline-flex h-9 w-9 items-center justify-center rounded-lg border border-[var(--fh-border)] bg-[var(--fh-surface)] text-[var(--fh-text-secondary)] transition-colors hover:bg-[var(--fh-surface-hover)] hover:text-[var(--fh-text)] focus:outline-none'}
+          >
+            <Swords className="h-4 w-4" />
+            {isStreaming && (
+              <span className="absolute right-1 top-1 h-2 w-2 animate-pulse rounded-full bg-[var(--fh-accent)]" />
+            )}
+          </button>
           {historySessions.length > 0 && (
             <Button
               variant="outline"
@@ -2666,22 +2680,6 @@ export default function StockAnalysisPage() {
           </Card>
         </div>
       </div>
-
-      {/* Copilot 常驻浮钮：收起时在右下角为机器人图标，展开时让位到面板左侧变为关闭图标 */}
-      {!copilotOpen && (
-        <button
-          type="button"
-          onClick={() => setCopilotOpen(true)}
-          aria-label={lang === 'zh' ? '展开智能体辩论' : 'Open agent debate panel'}
-          aria-expanded={copilotOpen}
-          className="fh-stock-fab fixed bottom-6 right-6 z-[60] flex h-14 w-14 items-center justify-center rounded-full bg-[var(--fh-ink-panel)] text-[var(--fh-ink-panel-text)] shadow-xl transition-transform hover:scale-105 focus:outline-none"
-        >
-          <Swords className="h-6 w-6" />
-          {isStreaming && (
-            <span className="absolute right-0.5 top-0.5 h-3.5 w-3.5 animate-pulse rounded-full bg-[var(--fh-accent)] ring-2 ring-[var(--fh-surface)]" />
-          )}
-        </button>
-      )}
 
       {/* 新闻详情抽屉 */}
       <NewsDetailDrawer
