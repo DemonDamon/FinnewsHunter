@@ -44,6 +44,10 @@ interface PendingConfirmCall {
   level: string
 }
 
+type MessageSegment =
+  | { kind: 'text'; text: string }
+  | { kind: 'tool'; call: ToolCallView }
+
 interface UiMessage {
   id: string
   role: 'user' | 'assistant'
@@ -54,7 +58,68 @@ interface UiMessage {
   toolCalls?: ToolCallView[]
   pendingConfirm?: PendingConfirmCall[]
   pendingActions?: AgentAction[]
+  segments?: MessageSegment[]
   createdAt: Date
+}
+
+function appendTextSegment(segments: MessageSegment[], delta: string): MessageSegment[] {
+  if (!delta) return segments
+  const last = segments[segments.length - 1]
+  if (last && last.kind === 'text') {
+    return [...segments.slice(0, -1), { kind: 'text', text: last.text + delta }]
+  }
+  return [...segments, { kind: 'text', text: delta }]
+}
+
+function upsertToolSegment(segments: MessageSegment[], call: ToolCallView): MessageSegment[] {
+  const idx = segments.findIndex(s => s.kind === 'tool' && s.call.id === call.id)
+  if (idx < 0) return [...segments, { kind: 'tool', call }]
+  return segments.map((s, i) => (i === idx && s.kind === 'tool' ? { kind: 'tool' as const, call } : s))
+}
+
+function updateToolSegment(
+  segments: MessageSegment[],
+  id: string,
+  patch: Partial<Pick<ToolCallView, 'status' | 'summary'>>,
+): MessageSegment[] {
+  return segments.map(s => {
+    if (s.kind !== 'tool' || s.call.id !== id) return s
+    return {
+      kind: 'tool' as const,
+      call: {
+        ...s.call,
+        ...(patch.status !== undefined ? { status: patch.status } : {}),
+        ...(patch.summary !== undefined ? { summary: patch.summary } : {}),
+      },
+    }
+  })
+}
+
+function messageSegments(m: UiMessage): MessageSegment[] {
+  if (m.segments && m.segments.length > 0) return m.segments
+  const segs: MessageSegment[] = []
+  if (m.content) segs.push({ kind: 'text', text: m.content })
+  for (const call of m.toolCalls ?? []) segs.push({ kind: 'tool', call })
+  return segs
+}
+
+function sanitizeSegments(raw: unknown): MessageSegment[] | undefined {
+  if (!Array.isArray(raw)) return undefined
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') return undefined
+    const seg = item as Record<string, unknown>
+    if (seg.kind === 'text') {
+      if (typeof seg.text !== 'string') return undefined
+    } else if (seg.kind === 'tool') {
+      const call = seg.call
+      if (!call || typeof call !== 'object') return undefined
+      const callRec = call as Record<string, unknown>
+      if (typeof callRec.id !== 'string' || typeof callRec.name !== 'string') return undefined
+    } else {
+      return undefined
+    }
+  }
+  return raw as MessageSegment[]
 }
 
 interface SendOptions {
@@ -104,12 +169,14 @@ function restoreMessages(raw: unknown): UiMessage[] {
     if (record.role !== 'user' && record.role !== 'assistant') continue
     if (typeof record.content !== 'string') continue
     const createdAt = new Date(record.createdAt as string)
+    const segments = sanitizeSegments(record.segments)
     restored.push({
       ...(record as unknown as UiMessage),
       id: typeof record.id === 'string' && record.id ? record.id : `restored-${restored.length}`,
       role: record.role,
       content: record.content,
       streaming: false,
+      segments,
       createdAt: Number.isNaN(createdAt.getTime()) ? new Date() : createdAt,
     })
   }
@@ -470,7 +537,13 @@ export default function GlobalAgentDrawer() {
         const handleSse = (eventType: string, data: any) => {
           if (eventType === 'chunk' && typeof data?.content === 'string') {
             const delta: string = data.content
-            setMessages(prev => prev.map(m => (m.id === asstId ? { ...m, content: m.content + delta } : m)))
+            setMessages(prev =>
+              prev.map(m =>
+                m.id === asstId
+                  ? { ...m, content: m.content + delta, segments: appendTextSegment(m.segments ?? [], delta) }
+                  : m,
+              ),
+            )
           } else if (eventType === 'actions' && Array.isArray(data?.actions)) {
             pendingActions = data.actions as AgentAction[]
           } else if (eventType === 'tool_call' && typeof data?.id === 'string' && typeof data?.name === 'string') {
@@ -486,8 +559,12 @@ export default function GlobalAgentDrawer() {
             }
             setMessages(prev =>
               prev.map(m => {
-                if (m.id !== asstId || m.toolCalls?.some(c => c.id === call.id)) return m
-                return { ...m, toolCalls: [...(m.toolCalls ?? []), call] }
+                if (m.id !== asstId) return m
+                return {
+                  ...m,
+                  toolCalls: m.toolCalls?.some(c => c.id === call.id) ? m.toolCalls : [...(m.toolCalls ?? []), call],
+                  segments: upsertToolSegment(m.segments ?? [], call),
+                }
               }),
             )
           } else if (eventType === 'tool_result' && typeof data?.id === 'string') {
@@ -495,16 +572,21 @@ export default function GlobalAgentDrawer() {
             const ok = data?.ok === true
             const summary = typeof data?.summary === 'string' ? data.summary : undefined
             setMessages(prev =>
-              prev.map(m =>
-                m.id === asstId && m.toolCalls
-                  ? {
-                      ...m,
-                      toolCalls: m.toolCalls.map(c =>
+              prev.map(m => {
+                if (m.id !== asstId) return m
+                return {
+                  ...m,
+                  toolCalls: m.toolCalls
+                    ? m.toolCalls.map(c =>
                         c.id === resultId ? { ...c, status: ok ? 'done' : 'error', summary: summary ?? c.summary } : c,
-                      ),
-                    }
-                  : m,
-              ),
+                      )
+                    : m.toolCalls,
+                  segments: updateToolSegment(m.segments ?? [], resultId, {
+                    status: ok ? 'done' : 'error',
+                    ...(summary !== undefined ? { summary } : {}),
+                  }),
+                }
+              }),
             )
           } else if (eventType === 'confirm_required' && Array.isArray(data?.calls)) {
             const calls: PendingConfirmCall[] = data.calls
@@ -842,26 +924,32 @@ export default function GlobalAgentDrawer() {
                         <span className="font-medium text-[var(--fh-text-secondary)]">{zh ? '全局助手' : 'Meta Agent'}</span>
                         <span className="text-[var(--fh-text-secondary)] opacity-70">{timeLabel(message.createdAt)}</span>
                       </div>
-                      <div className="max-w-full rounded-2xl rounded-tl-sm border border-[var(--fh-border)] bg-[var(--fh-surface)] px-4 py-2.5 text-sm text-[var(--fh-text)] shadow-sm">
-                        {message.content ? (
-                          <div className="fh-markdown max-w-none">
-                            <ReactMarkdown remarkPlugins={[remarkGfm]}>{message.content}</ReactMarkdown>
-                            {message.streaming && (
-                              <span className="ml-1 inline-block h-4 w-2 animate-pulse rounded-sm bg-current opacity-70 align-middle" />
-                            )}
-                          </div>
-                        ) : (
+                      {messageSegments(message).length > 0 ? (
+                        <div className="flex w-full max-w-full flex-col items-start gap-1.5">
+                          {messageSegments(message).map((seg, segIdx, segs) =>
+                            seg.kind === 'text' ? (
+                              <div
+                                key={`text-${segIdx}`}
+                                className="max-w-full rounded-2xl rounded-tl-sm border border-[var(--fh-border)] bg-[var(--fh-surface)] px-4 py-2.5 text-sm text-[var(--fh-text)] shadow-sm"
+                              >
+                                <div className="fh-markdown max-w-none">
+                                  <ReactMarkdown remarkPlugins={[remarkGfm]}>{seg.text}</ReactMarkdown>
+                                  {message.streaming && segIdx === segs.length - 1 && (
+                                    <span className="ml-1 inline-block h-4 w-2 animate-pulse rounded-sm bg-current opacity-70 align-middle" />
+                                  )}
+                                </div>
+                              </div>
+                            ) : (
+                              <ToolCallCard key={seg.call.id} call={seg.call} zh={zh} />
+                            ),
+                          )}
+                        </div>
+                      ) : (
+                        <div className="max-w-full rounded-2xl rounded-tl-sm border border-[var(--fh-border)] bg-[var(--fh-surface)] px-4 py-2.5 text-sm text-[var(--fh-text)] shadow-sm">
                           <div className="flex items-center gap-2 text-[var(--fh-text-secondary)]">
                             <Loader2 className="h-4 w-4 animate-spin" />
                             <span className="text-sm">{zh ? '思考中…' : 'Thinking…'}</span>
                           </div>
-                        )}
-                      </div>
-                      {message.toolCalls && message.toolCalls.length > 0 && (
-                        <div className="mt-1.5 flex w-full flex-col gap-1">
-                          {message.toolCalls.map(call => (
-                            <ToolCallCard key={call.id} call={call} zh={zh} />
-                          ))}
                         </div>
                       )}
                       {message.pendingConfirm && message.pendingConfirm.length > 0 && (
