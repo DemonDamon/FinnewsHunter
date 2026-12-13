@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
 import {
@@ -10,6 +10,10 @@ import {
   CheckCircle2,
   XCircle,
   Swords,
+  History,
+  Trash2,
+  Square,
+  Search,
 } from 'lucide-react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
@@ -53,43 +57,164 @@ interface UiMessage {
   createdAt: Date
 }
 
-const STORAGE_KEY = 'fh-global-agent-messages-v1'
-
-function loadStoredMessages(): UiMessage[] {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY)
-    if (!raw) return []
-    const parsed: unknown = JSON.parse(raw)
-    if (!Array.isArray(parsed)) return []
-    const restored: UiMessage[] = []
-    for (const item of parsed) {
-      if (!item || typeof item !== 'object') continue
-      const record = item as Record<string, unknown>
-      if (record.role !== 'user' && record.role !== 'assistant') continue
-      if (typeof record.content !== 'string') continue
-      const createdAt = new Date(record.createdAt as string)
-      restored.push({
-        ...(record as unknown as UiMessage),
-        id: typeof record.id === 'string' && record.id ? record.id : `restored-${restored.length}`,
-        role: record.role,
-        content: record.content,
-        streaming: false,
-        createdAt: Number.isNaN(createdAt.getTime()) ? new Date() : createdAt,
-      })
-    }
-    return restored.slice(-20)
-  } catch {
-    return []
-  }
+interface SendOptions {
+  confirmedToolCalls?: { name: string; arguments: Record<string, unknown> }[]
+  pendingUiActions?: AgentAction[]
+  fromQueue?: boolean
 }
 
-function saveStoredMessages(messages: UiMessage[]): void {
+const SESSIONS_KEY = 'fh-global-agent-sessions-v2'
+const LEGACY_KEY = 'fh-global-agent-messages-v1'
+
+interface QueuedFollowUp {
+  id: string
+  text: string
+  createdAt: number
+}
+
+interface AgentSession {
+  id: string
+  title: string
+  createdAt: number
+  updatedAt: number
+  messages: UiMessage[]
+  queued: QueuedFollowUp[]
+}
+
+interface DrawerStoreV2 {
+  version: 2
+  currentId: string
+  sessions: AgentSession[]
+}
+
+function makeSessionId(): string {
+  return (
+    (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID()
+      : `s-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`)
+  )
+}
+
+function restoreMessages(raw: unknown): UiMessage[] {
+  if (!Array.isArray(raw)) return []
+  const restored: UiMessage[] = []
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue
+    const record = item as Record<string, unknown>
+    if (record.role !== 'user' && record.role !== 'assistant') continue
+    if (typeof record.content !== 'string') continue
+    const createdAt = new Date(record.createdAt as string)
+    restored.push({
+      ...(record as unknown as UiMessage),
+      id: typeof record.id === 'string' && record.id ? record.id : `restored-${restored.length}`,
+      role: record.role,
+      content: record.content,
+      streaming: false,
+      createdAt: Number.isNaN(createdAt.getTime()) ? new Date() : createdAt,
+    })
+  }
+  return restored
+}
+
+function restoreQueued(raw: unknown): QueuedFollowUp[] {
+  if (!Array.isArray(raw)) return []
+  const restored: QueuedFollowUp[] = []
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue
+    const record = item as Record<string, unknown>
+    if (typeof record.text !== 'string' || !record.text) continue
+    restored.push({
+      id: typeof record.id === 'string' && record.id ? record.id : `q-restored-${restored.length}`,
+      text: record.text,
+      createdAt: typeof record.createdAt === 'number' && Number.isFinite(record.createdAt) ? record.createdAt : Date.now(),
+    })
+  }
+  return restored.slice(0, 10)
+}
+
+function saveDrawerStore(store: DrawerStoreV2): void {
   try {
-    const trimmed = messages.slice(-20).map(m => ({ ...m, content: m.content.slice(0, 4000) }))
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(trimmed))
+    const sessions = [...store.sessions]
+      .sort((a, b) => b.updatedAt - a.updatedAt)
+      .slice(0, 20)
+      .map(s => ({
+        ...s,
+        messages: s.messages.slice(-60).map(m => ({ ...m, streaming: false, content: m.content.slice(0, 4000) })),
+        queued: s.queued.slice(0, 10),
+      }))
+    localStorage.setItem(SESSIONS_KEY, JSON.stringify({ version: 2, currentId: store.currentId, sessions }))
   } catch {
     /* ignore quota / unavailable storage */
   }
+}
+
+function makeEmptySession(title: string): AgentSession {
+  const now = Date.now()
+  return { id: makeSessionId(), title, createdAt: now, updatedAt: now, messages: [], queued: [] }
+}
+
+function loadDrawerStore(defaultTitle: string): DrawerStoreV2 {
+  try {
+    const raw = localStorage.getItem(SESSIONS_KEY)
+    if (raw) {
+      const parsed = JSON.parse(raw) as { currentId?: unknown; sessions?: unknown }
+      if (parsed && typeof parsed === 'object' && Array.isArray(parsed.sessions)) {
+        const sessions: AgentSession[] = []
+        for (const item of parsed.sessions) {
+          if (!item || typeof item !== 'object') continue
+          const record = item as Record<string, unknown>
+          if (typeof record.id !== 'string' || !record.id) continue
+          sessions.push({
+            id: record.id,
+            title: typeof record.title === 'string' && record.title ? record.title : defaultTitle,
+            createdAt: typeof record.createdAt === 'number' && Number.isFinite(record.createdAt) ? record.createdAt : Date.now(),
+            updatedAt: typeof record.updatedAt === 'number' && Number.isFinite(record.updatedAt) ? record.updatedAt : Date.now(),
+            messages: restoreMessages(record.messages).slice(-60),
+            queued: restoreQueued(record.queued),
+          })
+        }
+        if (sessions.length > 0) {
+          const currentId =
+            typeof parsed.currentId === 'string' && sessions.some(s => s.id === parsed.currentId)
+              ? parsed.currentId
+              : sessions[0].id
+          return { version: 2, currentId, sessions }
+        }
+      }
+    }
+  } catch {
+    /* fall through to legacy migration */
+  }
+  try {
+    const legacyRaw = localStorage.getItem(LEGACY_KEY)
+    if (legacyRaw) {
+      const messages = restoreMessages(JSON.parse(legacyRaw) as unknown).slice(-60)
+      if (messages.length > 0) {
+        const firstUser = messages.find(m => m.role === 'user')
+        const title = firstUser ? firstUser.content.slice(0, 24) || defaultTitle : defaultTitle
+        const session: AgentSession = {
+          id: makeSessionId(),
+          title,
+          createdAt: messages[0].createdAt.getTime(),
+          updatedAt: messages[messages.length - 1].createdAt.getTime(),
+          messages,
+          queued: [],
+        }
+        const migrated: DrawerStoreV2 = { version: 2, currentId: session.id, sessions: [session] }
+        saveDrawerStore(migrated)
+        try {
+          localStorage.removeItem(LEGACY_KEY)
+        } catch {
+          /* ignore unavailable storage */
+        }
+        return migrated
+      }
+    }
+  } catch {
+    /* fall through to a single empty session */
+  }
+  const session = makeEmptySession(defaultTitle)
+  return { version: 2, currentId: session.id, sessions: [session] }
 }
 
 function formatConfirmArgs(args: Record<string, unknown>): string {
@@ -130,20 +255,63 @@ export default function GlobalAgentDrawer() {
   const [themePref, setThemePref] = useThemePreference()
 
   const [open, setOpen] = useState(false)
-  const [messages, setMessages] = useState<UiMessage[]>(() => loadStoredMessages())
+  const [store, setStore] = useState<DrawerStoreV2>(() => loadDrawerStore(zh ? '新对话' : 'New session'))
   const [input, setInput] = useState('')
   const [sending, setSending] = useState(false)
   const [settingsSummary, setSettingsSummary] = useState<SettingsSummary | null>(null)
+  const [showHistory, setShowHistory] = useState(false)
+  const [historyQuery, setHistoryQuery] = useState('')
 
+  const storeRef = useRef<DrawerStoreV2>(store)
   const messagesRef = useRef<UiMessage[]>([])
   const abortRef = useRef<AbortController | null>(null)
   const sendingRef = useRef(false)
+  const stoppedByUserRef = useRef(false)
+  const sendNowRef = useRef<((text: string, opts?: SendOptions) => Promise<void>) | null>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
+
+  const currentSession = store.sessions.find(s => s.id === store.currentId) ?? store.sessions[0]!
+  const messages = currentSession.messages
+  const queued = currentSession.queued
+
+  const setMessages = useCallback<Dispatch<SetStateAction<UiMessage[]>>>(action => {
+    const targetId = storeRef.current.currentId
+    setStore(prev => {
+      const session = prev.sessions.find(s => s.id === targetId) ?? prev.sessions.find(s => s.id === prev.currentId)
+      if (!session) return prev
+      const prevMessages = session.messages
+      const nextMessages =
+        typeof action === 'function' ? (action as (p: UiMessage[]) => UiMessage[])(prevMessages) : action
+      if (nextMessages === prevMessages) return prev
+      const changed =
+        nextMessages.length !== prevMessages.length || nextMessages.some((m, i) => m !== prevMessages[i])
+      if (!changed) return prev
+      const hasUserBefore = prevMessages.some(m => m.role === 'user')
+      const firstUser = nextMessages.find(m => m.role === 'user')
+      const title =
+        !hasUserBefore && firstUser ? firstUser.content.trim().slice(0, 24) || session.title : session.title
+      return {
+        ...prev,
+        sessions: prev.sessions.map(s =>
+          s.id === session.id ? { ...s, messages: nextMessages, title, updatedAt: Date.now() } : s,
+        ),
+      }
+    })
+  }, [])
+
+  const abortCurrentStream = useCallback(() => {
+    stoppedByUserRef.current = true
+    abortRef.current?.abort()
+    abortRef.current = null
+    sendingRef.current = false
+    setSending(false)
+  }, [])
 
   useEffect(() => {
     messagesRef.current = messages
-    saveStoredMessages(messages)
-  }, [messages])
+    storeRef.current = store
+    saveDrawerStore(store)
+  }, [store, messages])
 
   useEffect(() => {
     const el = scrollRef.current
@@ -235,23 +403,19 @@ export default function GlobalAgentDrawer() {
     [navigate, queryClient, refreshSettingsSummary, zh],
   )
 
-  const send = useCallback(
-    async (
-      rawText: string,
-      opts?: {
-        confirmedToolCalls?: { name: string; arguments: Record<string, unknown> }[]
-        pendingUiActions?: AgentAction[]
-      },
-    ) => {
+  const sendNow = useCallback(
+    async (rawText: string, opts?: SendOptions) => {
       const text = rawText.trim()
       if (!text || sendingRef.current) return
+      const ownerSessionId = storeRef.current.currentId
+      stoppedByUserRef.current = false
       const asstId = `a-${Date.now()}`
       setMessages(prev => [
         ...prev,
         { id: `u-${Date.now()}`, role: 'user', content: text, createdAt: new Date() },
         { id: asstId, role: 'assistant', content: '', streaming: true, createdAt: new Date() },
       ])
-      setInput('')
+      setInput(prev => (prev.trim() === text ? '' : prev))
       setSending(true)
       sendingRef.current = true
       const startedAt = Date.now()
@@ -276,7 +440,18 @@ export default function GlobalAgentDrawer() {
         const history = messagesRef.current
           .filter(m => !m.streaming && m.content)
           .slice(-10)
-          .map(m => ({ role: m.role, content: m.content }))
+          .map(m => {
+            let content = m.content
+            if (m.role === 'assistant') {
+              const parts: string[] = []
+              for (const t of m.toolCalls ?? []) parts.push(`${t.name}${t.summary ? ': ' + t.summary : ''}`)
+              for (const r of m.actionResults ?? []) parts.push(`页面动作: ${r.label}`)
+              if (parts.length > 0) {
+                content = `${content}\n[工具证据] ${parts.join('; ').slice(0, 300)}`
+              }
+            }
+            return { role: m.role, content: content.slice(0, 2200) }
+          })
         const resp = await fetch(`${API_BASE_URL}/agents/meta-agent/chat`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -403,28 +578,117 @@ export default function GlobalAgentDrawer() {
       } catch (error) {
         if ((error as Error)?.name !== 'AbortError') {
           failMessage(String((error as Error)?.message || error))
+        } else {
+          setMessages(prev =>
+            prev.map(m =>
+              m.id === asstId
+                ? { ...m, streaming: false, content: m.content || (zh ? '已停止生成。' : 'Generation stopped.') }
+                : m,
+            ),
+          )
         }
       } finally {
-        setSending(false)
-        sendingRef.current = false
         if (abortRef.current === controller) abortRef.current = null
+        if (storeRef.current.currentId === ownerSessionId) {
+          setSending(false)
+          sendingRef.current = false
+          if (!stoppedByUserRef.current) {
+            const owner = storeRef.current.sessions.find(s => s.id === ownerSessionId)
+            const next = owner?.queued?.[0]
+            if (next) {
+              setStore(prev => ({
+                ...prev,
+                sessions: prev.sessions.map(s =>
+                  s.id === ownerSessionId && s.queued[0]?.id === next.id
+                    ? { ...s, queued: s.queued.slice(1), updatedAt: Date.now() }
+                    : s,
+                ),
+              }))
+              void sendNowRef.current?.(next.text)
+            }
+          }
+        }
       }
     },
     [buildContext, executeAction, zh],
   )
 
-  const handleNewConversation = useCallback(() => {
-    abortRef.current?.abort()
-    abortRef.current = null
-    sendingRef.current = false
-    setSending(false)
-    setMessages([])
+  useEffect(() => {
+    sendNowRef.current = sendNow
+  }, [sendNow])
+
+  const send = useCallback(
+    async (rawText: string, opts?: SendOptions) => {
+      const text = rawText.trim()
+      if (!text) return
+      if (sendingRef.current && !opts?.fromQueue) {
+        const ownerSessionId = storeRef.current.currentId
+        const queuedItem: QueuedFollowUp = {
+          id: `q-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+          text,
+          createdAt: Date.now(),
+        }
+        setStore(prev => ({
+          ...prev,
+          sessions: prev.sessions.map(s =>
+            s.id === ownerSessionId && s.queued.length < 10
+              ? { ...s, queued: [...s.queued, queuedItem], updatedAt: Date.now() }
+              : s,
+          ),
+        }))
+        setInput('')
+        return
+      }
+      const runNow = sendNowRef.current ?? sendNow
+      await runNow(text, opts)
+    },
+    [sendNow],
+  )
+
+  const switchSession = useCallback(
+    (id: string) => {
+      abortCurrentStream()
+      setStore(prev => (prev.currentId === id ? prev : { ...prev, currentId: id }))
+      setShowHistory(false)
+      setInput('')
+    },
+    [abortCurrentStream],
+  )
+
+  const createSession = useCallback(() => {
+    abortCurrentStream()
+    const session = makeEmptySession(zh ? '新对话' : 'New session')
+    setStore(prev => ({ version: 2, currentId: session.id, sessions: [session, ...prev.sessions] }))
     setInput('')
-    try {
-      localStorage.removeItem(STORAGE_KEY)
-    } catch {
-      /* ignore unavailable storage */
-    }
+  }, [abortCurrentStream, zh])
+
+  const deleteSession = useCallback(
+    (id: string) => {
+      if (id === storeRef.current.currentId && sendingRef.current) abortCurrentStream()
+      setStore(prev => {
+        const remaining = prev.sessions.filter(s => s.id !== id)
+        if (remaining.length === 0) {
+          const session = makeEmptySession(zh ? '新对话' : 'New session')
+          return { version: 2, currentId: session.id, sessions: [session] }
+        }
+        if (prev.currentId === id) {
+          const next = [...remaining].sort((a, b) => b.updatedAt - a.updatedAt)[0]
+          return { version: 2, currentId: next.id, sessions: remaining }
+        }
+        return { ...prev, sessions: remaining }
+      })
+    },
+    [abortCurrentStream, zh],
+  )
+
+  const removeQueued = useCallback((queuedId: string) => {
+    const ownerSessionId = storeRef.current.currentId
+    setStore(prev => ({
+      ...prev,
+      sessions: prev.sessions.map(s =>
+        s.id === ownerSessionId ? { ...s, queued: s.queued.filter(q => q.id !== queuedId) } : s,
+      ),
+    }))
   }, [])
 
   const suggestions = zh
@@ -438,6 +702,16 @@ export default function GlobalAgentDrawer() {
 
   const timeLabel = (d: Date) =>
     d.toLocaleTimeString(zh ? 'zh-CN' : 'en-US', { hour: '2-digit', minute: '2-digit' })
+
+  const historyQueryNorm = historyQuery.trim().toLowerCase()
+  const historySessions = [...store.sessions]
+    .sort((a, b) => b.updatedAt - a.updatedAt)
+    .filter(
+      s =>
+        !historyQueryNorm ||
+        s.title.toLowerCase().includes(historyQueryNorm) ||
+        s.messages.some(m => m.content.toLowerCase().includes(historyQueryNorm)),
+    )
 
   return (
     <>
@@ -470,22 +744,39 @@ export default function GlobalAgentDrawer() {
       >
         <div className="flex h-full flex-col overflow-hidden rounded-2xl border border-[var(--fh-border)] bg-[var(--fh-surface)] shadow-[0_8px_32px_-12px_rgba(15,23,42,0.22)]">
           {/* 头部 */}
-          <div className="flex h-10 items-center justify-between gap-2 border-b border-[var(--fh-border)] px-3">
-            <div className="flex min-w-0 items-center gap-1.5">
-              <Bot className="h-4 w-4 shrink-0 text-[var(--fh-text-secondary)]" />
-              <span className="truncate text-[13px] font-medium text-[var(--fh-text)]">{zh ? '全局助手' : 'Meta Agent'}</span>
+          <div className="flex items-center justify-between gap-2 border-b border-[var(--fh-border)] px-3 py-1.5">
+            <div className="flex min-w-0 flex-col">
+              <div className="flex min-w-0 items-center gap-1.5">
+                <Bot className="h-4 w-4 shrink-0 text-[var(--fh-text-secondary)]" />
+                <span className="truncate text-[13px] font-medium text-[var(--fh-text)]">
+                  {currentSession.title}
+                </span>
+              </div>
+              <span className="truncate pl-[22px] text-[11px] text-[var(--fh-text-secondary)]">
+                {`#${currentSession.id.slice(0, 8)} · ${messages.length} ${zh ? '条消息' : 'messages'}`}
+              </span>
             </div>
             <div className="flex shrink-0 items-center gap-0.5">
-              {messages.length > 0 && (
-                <button
-                  type="button"
-                  onClick={handleNewConversation}
-                  aria-label={zh ? '新建对话' : 'New conversation'}
-                  className="inline-flex h-7 w-7 items-center justify-center rounded-md text-[var(--fh-text-secondary)] transition-colors hover:bg-[var(--fh-surface-hover)] hover:text-[var(--fh-text)] focus:outline-none"
-                >
-                  <Plus className="h-4 w-4" />
-                </button>
-              )}
+              <button
+                type="button"
+                onClick={() => setShowHistory(v => !v)}
+                aria-label={zh ? '历史会话' : 'Session history'}
+                aria-pressed={showHistory}
+                className={cn(
+                  'inline-flex h-7 w-7 items-center justify-center rounded-md text-[var(--fh-text-secondary)] transition-colors hover:bg-[var(--fh-surface-hover)] hover:text-[var(--fh-text)] focus:outline-none',
+                  showHistory && 'bg-[var(--fh-surface-hover)] text-[var(--fh-text)]',
+                )}
+              >
+                <History className="h-4 w-4" />
+              </button>
+              <button
+                type="button"
+                onClick={createSession}
+                aria-label={zh ? '新建对话' : 'New conversation'}
+                className="inline-flex h-7 w-7 items-center justify-center rounded-md text-[var(--fh-text-secondary)] transition-colors hover:bg-[var(--fh-surface-hover)] hover:text-[var(--fh-text)] focus:outline-none"
+              >
+                <Plus className="h-4 w-4" />
+              </button>
               <button
                 type="button"
                 onClick={() => setOpen(false)}
@@ -498,7 +789,8 @@ export default function GlobalAgentDrawer() {
           </div>
 
           {/* 消息滚动区 */}
-          <div ref={scrollRef} className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-4">
+          <div className="relative min-h-0 flex-1">
+          <div ref={scrollRef} className="h-full space-y-4 overflow-y-auto px-4 py-4">
             {messages.length === 0 ? (
               <div className="flex flex-col items-center justify-center px-4 py-14 text-center">
                 <Bot className="h-12 w-12 opacity-40" />
@@ -515,7 +807,10 @@ export default function GlobalAgentDrawer() {
                     <button
                       key={text}
                       type="button"
-                      onClick={() => void send(text)}
+                      onClick={() => {
+                        setShowHistory(false)
+                        void send(text)
+                      }}
                       className="rounded-full border border-[var(--fh-border)] bg-[var(--fh-surface)] px-4 py-2 text-sm text-[var(--fh-text)] transition-colors hover:border-[var(--fh-accent)] hover:text-[var(--fh-accent)]"
                     >
                       {text}
@@ -661,6 +956,116 @@ export default function GlobalAgentDrawer() {
             )}
           </div>
 
+          {showHistory && open && (
+            <div className="absolute inset-0 z-10 flex flex-col bg-[var(--fh-surface)]">
+              <div className="flex items-center justify-between gap-2 border-b border-[var(--fh-border)] px-4 py-2.5">
+                <span className="text-[13px] font-medium text-[var(--fh-text)]">
+                  {zh ? '历史会话' : 'Session history'}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setShowHistory(false)}
+                  aria-label={zh ? '关闭历史会话' : 'Close history'}
+                  className="inline-flex h-7 w-7 items-center justify-center rounded-md text-[var(--fh-text-secondary)] transition-colors hover:bg-[var(--fh-surface-hover)] hover:text-[var(--fh-text)] focus:outline-none"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+              <div className="px-4 pb-2 pt-3">
+                <div className="flex items-center gap-2 rounded-xl border border-[var(--fh-border)] bg-[var(--fh-surface)] px-3 py-2 transition-colors focus-within:border-[var(--fh-accent)]">
+                  <Search className="h-4 w-4 shrink-0 text-[var(--fh-text-secondary)]" />
+                  <input
+                    type="text"
+                    value={historyQuery}
+                    onChange={e => setHistoryQuery(e.target.value)}
+                    placeholder={zh ? '搜索会话标题或内容…' : 'Search title or content…'}
+                    aria-label={zh ? '搜索历史会话' : 'Search history'}
+                    className="w-full bg-transparent text-sm text-[var(--fh-text)] outline-none placeholder:text-[var(--fh-text-secondary)]"
+                  />
+                </div>
+              </div>
+              <div className="min-h-0 flex-1 space-y-1 overflow-y-auto px-3 pb-3">
+                {historySessions.length === 0 ? (
+                  <p className="px-2 py-8 text-center text-sm text-[var(--fh-text-secondary)]">
+                    {zh ? '暂无匹配的会话' : 'No matching sessions'}
+                  </p>
+                ) : (
+                  historySessions.map(session => (
+                    <div
+                      key={session.id}
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => switchSession(session.id)}
+                      onKeyDown={e => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault()
+                          switchSession(session.id)
+                        }
+                      }}
+                      className={cn(
+                        'flex cursor-pointer items-start justify-between gap-2 rounded-xl px-3 py-2 transition-colors hover:bg-[var(--fh-surface-hover)]',
+                        session.id === store.currentId && 'bg-[var(--fh-surface-hover)]',
+                      )}
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div
+                          className={cn(
+                            'truncate text-[13px] text-[var(--fh-text)]',
+                            session.id === store.currentId ? 'font-medium' : 'font-normal',
+                          )}
+                        >
+                          {session.title}
+                        </div>
+                        <div className="mt-0.5 truncate text-[11px] text-[var(--fh-text-secondary)]">
+                          {`${new Date(session.updatedAt).toLocaleString(zh ? 'zh-CN' : 'en-US')} · #${session.id.slice(0, 8)} · ${session.messages.length} ${zh ? '条消息' : 'messages'}`}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={e => {
+                          e.stopPropagation()
+                          deleteSession(session.id)
+                        }}
+                        aria-label={zh ? '删除会话' : 'Delete session'}
+                        className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[var(--fh-text-secondary)] transition-colors hover:bg-[var(--fh-surface-hover)] hover:text-[var(--fh-text)] focus:outline-none"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+          )}
+          </div>
+
+          {queued.length > 0 && (
+            <div className="shrink-0 px-4 pt-2">
+              <div className="mb-1 text-[11px] text-[var(--fh-text-secondary)]">
+                {zh ? '排队中' : 'Queued'}
+              </div>
+              <div className="space-y-1">
+                {queued.map((item, idx) => (
+                  <div
+                    key={item.id}
+                    className="flex items-center gap-2 rounded-lg border border-[var(--fh-border)] bg-[var(--fh-surface-muted)] px-2.5 py-1.5 text-[11px] text-[var(--fh-text-secondary)]"
+                  >
+                    <span className="shrink-0 font-medium">{idx + 1}</span>
+                    <span className="min-w-0 flex-1 truncate text-[var(--fh-text)]">{item.text}</span>
+                    <button
+                      type="button"
+                      onClick={() => removeQueued(item.id)}
+                      aria-label={zh ? '移除排队项' : 'Remove queued item'}
+                      className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded text-[var(--fh-text-secondary)] transition-colors hover:bg-[var(--fh-surface-hover)] hover:text-[var(--fh-text)] focus:outline-none"
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
           {/* 输入框（盒子式 composer） */}
           <form
             onSubmit={e => {
@@ -675,24 +1080,53 @@ export default function GlobalAgentDrawer() {
                   type="text"
                   value={input}
                   onChange={e => setInput(e.target.value)}
-                  placeholder={zh ? '问任何事，或让我查新闻/改设置/跳页面…' : 'Ask anything, or ask me to change settings / theme / page…'}
-                  disabled={sending}
+                  placeholder={
+                    sending
+                      ? zh
+                        ? '输入内容将排队，当前回复完成后自动发送…'
+                        : 'Type to queue — sends automatically when this reply finishes…'
+                      : zh
+                        ? '问任何事，或让我查新闻/改设置/跳页面…'
+                        : 'Ask anything, or ask me to change settings / theme / page…'
+                  }
                   className="w-full bg-transparent px-1 py-1 text-sm text-[var(--fh-text)] outline-none transition-opacity placeholder:text-[var(--fh-text-secondary)] disabled:opacity-50"
                 />
               </div>
               <div className="flex items-center justify-between gap-2 px-3 pb-2 pt-0.5">
                 <span className="flex min-w-0 items-center gap-1 text-[11px] text-[var(--fh-text-secondary)]">
                   <Swords className="h-3.5 w-3.5 shrink-0" />
-                  <span className="truncate">{zh ? 'Enter 发送 · 全页面可用' : 'Enter to send · works on every page'}</span>
+                  <span className="truncate">
+                    {sending
+                      ? zh
+                        ? 'Enter 排队 · 点方钮停止'
+                        : 'Enter to queue · Square to stop'
+                      : zh
+                        ? 'Enter 发送 · 全页面可用'
+                        : 'Enter to send · works on every page'}
+                  </span>
                 </span>
-                <button
-                  type="submit"
-                  disabled={!input.trim() || sending}
-                  aria-label={zh ? '发送' : 'Send'}
-                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--fh-ink-panel)] text-[var(--fh-ink-panel-text)] transition-opacity hover:opacity-90 disabled:opacity-40"
-                >
-                  {sending ? <Loader2 className="h-4 w-4 animate-spin" /> : <ArrowUp className="h-4 w-4" />}
-                </button>
+                {sending ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      stoppedByUserRef.current = true
+                      abortRef.current?.abort()
+                    }}
+                    aria-label={zh ? '停止生成' : 'Stop generating'}
+                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--fh-ink-panel)] text-[var(--fh-ink-panel-text)] transition-opacity hover:opacity-90"
+                  >
+                    <Square className="h-3.5 w-3.5" fill="currentColor" />
+                  </button>
+                ) : (
+                  <button
+                    type="submit"
+                    disabled={!input.trim()}
+                    aria-label={zh ? '发送' : 'Send'}
+                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--fh-ink-panel)] text-[var(--fh-ink-panel-text)] transition-opacity hover:opacity-90 disabled:opacity-40"
+                  >
+                    <ArrowUp className="h-4 w-4" />
+                  </button>
+                )}
               </div>
             </div>
           </form>

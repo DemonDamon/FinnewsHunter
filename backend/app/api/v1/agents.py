@@ -1511,9 +1511,9 @@ async def generate_meta_agent_stream(
         + json.dumps(context or {}, ensure_ascii=False)[:3000]
     )
     messages: List[Dict[str, str]] = [{"role": "system", "content": system}]
-    for item in (history or [])[-10:]:
+    for item in (history or [])[-14:]:
         if item.role in ("user", "assistant") and item.content:
-            messages.append({"role": item.role, "content": item.content[:1500]})
+            messages.append({"role": item.role, "content": item.content[:2200]})
     messages.append({"role": "user", "content": message})
 
     ctx = ToolContext(db=db)
