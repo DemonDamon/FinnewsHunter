@@ -1488,7 +1488,7 @@ export default function StockAnalysisPage() {
                     {t.stockDetail.kline}
               </CardTitle>
               <CardDescription>
-                    {t.stockDetail.dataSource}：akshare · {ADJUST_OPTIONS.find(o => o.value === klineAdjust)?.label || t.stockDetail.qfq} · {t.stockDetail.supportZoom}
+                    {t.stockDetail.dataSource}：腾讯财经 · {ADJUST_OPTIONS.find(o => o.value === klineAdjust)?.label || t.stockDetail.qfq} · {t.stockDetail.supportZoom}
               </CardDescription>
                 </div>
                 {klineData && klineData.length > 0 && (

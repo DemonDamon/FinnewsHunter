@@ -9,6 +9,8 @@ from typing import List, Optional, Dict, Any, Iterator
 from functools import lru_cache
 import asyncio
 
+import requests
+
 logger = logging.getLogger(__name__)
 
 PROXY_ENV_VARS = (
@@ -78,6 +80,154 @@ def _normalize_stock_row(code: str, name: str) -> Optional[Dict[str, str]]:
     else:
         market, full_code = "OTHER", code
     return {"code": code, "name": name, "full_code": full_code, "market": market}
+
+
+TENCENT_KLINE_HEADERS = {
+    "User-Agent": (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+        "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+    ),
+}
+
+SINA_KLINE_HEADERS = {
+    **TENCENT_KLINE_HEADERS,
+    "Referer": "https://finance.sina.com.cn",
+}
+
+# Tencent fqkline adjust -> response key: "" (raw) -> day, qfq -> qfqday, hfq -> hfqday
+_TENCENT_DAILY_KEYS = {"": "day", "qfq": "qfqday", "hfq": "hfqday"}
+
+
+def _tencent_symbol(code6: str) -> str:
+    """Map a 6-digit A-share code to the Tencent symbol format (sh/sz/bj prefix)."""
+    code = str(code6).strip().upper()
+    for prefix in ("SH", "SZ", "BJ"):
+        if code.startswith(prefix):
+            code = code[len(prefix):]
+            break
+    if code.startswith(("92", "4", "8")):
+        return f"bj{code}"
+    if code.startswith(("6", "9")):
+        return f"sh{code}"
+    return f"sz{code}"
+
+
+def _tencent_payload_node(payload: Any, tencent_symbol: str) -> Dict[str, Any]:
+    """Extract data[tencent_symbol] from a Tencent kline payload; {} on any shape mismatch."""
+    if not isinstance(payload, dict):
+        return {}
+    if str(payload.get("code")) != "0":
+        return {}
+    data = payload.get("data")
+    if not isinstance(data, dict):
+        return {}
+    node = data.get(tencent_symbol)
+    return node if isinstance(node, dict) else {}
+
+
+def _parse_tencent_daily(
+    payload: Dict[str, Any], tencent_symbol: str, adjust: str
+) -> List[Dict[str, Any]]:
+    """Parse a Tencent fqkline payload into the standard kline dict shape.
+
+    Rows are [date, open, close, high, low, volume] (note: close precedes
+    high/low). turnover/turnover_rate are 0.0 (not provided by Tencent);
+    change_percent/change_amount/amplitude are derived from the previous
+    close within the parsed sequence (first row is 0).
+    """
+    node = _tencent_payload_node(payload, tencent_symbol)
+    key = _TENCENT_DAILY_KEYS.get(adjust or "", "day")
+    rows = node.get(key)
+    if not isinstance(rows, list):
+        return []
+
+    parsed: List[Dict[str, Any]] = []
+    prev_close: Optional[float] = None
+    for row in rows:
+        if not isinstance(row, (list, tuple)) or len(row) < 6:
+            continue
+        try:
+            date_str = str(row[0]).strip()
+            dt = datetime.strptime(date_str, "%Y-%m-%d")
+            open_price = float(row[1])
+            close_price = float(row[2])
+            high_price = float(row[3])
+            low_price = float(row[4])
+            volume = int(float(row[5]))
+        except (ValueError, TypeError):
+            continue
+
+        if prev_close:
+            change_amount = close_price - prev_close
+            change_percent = change_amount / prev_close * 100
+            amplitude = (high_price - low_price) / prev_close * 100
+        else:
+            change_amount = 0.0
+            change_percent = 0.0
+            amplitude = 0.0
+
+        parsed.append({
+            "timestamp": int(dt.timestamp() * 1000),
+            "date": date_str,
+            "open": open_price,
+            "high": high_price,
+            "low": low_price,
+            "close": close_price,
+            "volume": volume,
+            "turnover": 0.0,
+            "change_percent": change_percent,
+            "change_amount": change_amount,
+            "amplitude": amplitude,
+            "turnover_rate": 0.0,
+        })
+        prev_close = close_price
+
+    return parsed
+
+
+def _parse_sina_minute(
+    rows: Any, limit: int
+) -> List[Dict[str, Any]]:
+    """Parse a Sina CN_MarketData minute payload into the standard kline shape.
+
+    Each row is {"day": "YYYY-MM-DD HH:MM:SS", "open": str, "high": str,
+    "low": str, "close": str, "volume": str}; volume is in shares and is
+    converted to lots (hands) via // 100 after int truncation, matching the
+    akshare/Tencent volume unit. Only the last ``limit`` rows are kept.
+    """
+    if not isinstance(rows, list):
+        return []
+
+    parsed: List[Dict[str, Any]] = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        try:
+            dt = datetime.strptime(str(row["day"]).strip(), "%Y-%m-%d %H:%M:%S")
+            open_price = float(row["open"])
+            high_price = float(row["high"])
+            low_price = float(row["low"])
+            close_price = float(row["close"])
+            volume = int(float(row["volume"]) / 100)
+        except (KeyError, ValueError, TypeError):
+            continue
+
+        parsed.append({
+            "timestamp": int(dt.timestamp() * 1000),
+            "date": dt.strftime("%Y-%m-%d %H:%M:%S"),
+            "open": open_price,
+            "high": high_price,
+            "low": low_price,
+            "close": close_price,
+            "volume": volume,
+            "turnover": 0.0,
+            "change_percent": 0,
+            "change_amount": 0,
+            "amplitude": 0,
+            "turnover_rate": 0,
+        })
+
+    return parsed[-limit:] if limit else parsed
 
 
 def fetch_all_a_share_stocks(use_fallback: bool = True) -> List[Dict[str, str]]:
@@ -238,10 +388,8 @@ class StockDataService:
         
         logger.info(f"🔴 Cache miss for {cache_key}, fetching fresh data...")
         
-        if not AKSHARE_AVAILABLE:
-            logger.warning("akshare not available, returning mock data")
-            return self._generate_mock_kline(stock_code, limit)
-        
+        # No mock fallback on the kline path: the primary source is tried
+        # first and akshare (when available) second; both failing yields [].
         try:
             symbol = self._get_symbol(stock_code)
             loop = asyncio.get_event_loop()
@@ -254,8 +402,8 @@ class StockDataService:
                 kline_data = await self._fetch_minute_kline(symbol, period_key, limit, loop)
             
             if not kline_data:
-                logger.warning(f"⚠️ No valid data after parsing for {stock_code} period={period}, using mock data")
-                return self._generate_mock_kline(stock_code, limit)
+                logger.warning(f"No valid kline data for {stock_code} period={period}; returning empty list")
+                return []
             
             # 记录最新数据的日期和价格，便于调试
             latest = kline_data[-1]
@@ -265,22 +413,73 @@ class StockDataService:
             return kline_data
             
         except Exception as e:
-            logger.error(f"❌ Failed to fetch kline data for {stock_code}: {type(e).__name__}: {e}", exc_info=True)
-            # 只在某些特定错误时返回mock数据，其他错误应该抛出
+            logger.error(f"Failed to fetch kline data for {stock_code}: {type(e).__name__}: {e}", exc_info=True)
             if "NaTType" in str(e) or "timestamp" in str(e).lower():
                 logger.warning(f"Data parsing error, this should not happen after fix. Returning empty list.")
-                return []
-            # 网络错误或API错误才返回mock数据
-            return self._generate_mock_kline(stock_code, limit)
+            return []
     
-    async def _fetch_daily_kline(
-        self, 
-        symbol: str, 
-        limit: int, 
+    async def _fetch_tencent_daily(
+        self,
+        symbol: str,
+        limit: int,
         adjust: str,
         loop
     ) -> List[Dict[str, Any]]:
-        """获取日线数据"""
+        """Fetch daily kline from Tencent (fqkline); [] on any failure."""
+        tsym = _tencent_symbol(symbol)
+        end_date = datetime.now()
+        start_date = end_date - timedelta(days=int(limit * 1.6))
+        count = min(max(limit * 2, limit), 640)
+        adj = adjust or ""
+        url = (
+            "https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param="
+            f"{tsym},day,{start_date.strftime('%Y-%m-%d')},{end_date.strftime('%Y-%m-%d')},{count},{adj}"
+        )
+
+        def _request() -> Any:
+            response = requests.get(url, headers=TENCENT_KLINE_HEADERS, timeout=15)
+            response.raise_for_status()
+            return response.json()
+
+        try:
+            payload = await loop.run_in_executor(None, _request)
+        except Exception as exc:
+            logger.warning(f"Tencent daily kline request failed for {tsym}: {exc}")
+            return []
+        data = _parse_tencent_daily(payload, tsym, adj)
+        return data[-limit:] if limit else data
+
+    async def _fetch_daily_kline(
+        self,
+        symbol: str,
+        limit: int,
+        adjust: str,
+        loop
+    ) -> List[Dict[str, Any]]:
+        """Daily kline: Tencent first, akshare fallback, [] when both fail."""
+        try:
+            data = await self._fetch_tencent_daily(symbol, limit, adjust, loop)
+        except Exception as exc:
+            logger.warning(f"Tencent daily kline failed for {symbol}: {exc}")
+            data = []
+        if data:
+            return data
+        if not AKSHARE_AVAILABLE:
+            return []
+        try:
+            return await self._fetch_daily_kline_akshare(symbol, limit, adjust, loop)
+        except Exception as exc:
+            logger.warning(f"akshare daily kline fallback failed for {symbol}: {exc}")
+            return []
+
+    async def _fetch_daily_kline_akshare(
+        self,
+        symbol: str,
+        limit: int,
+        adjust: str,
+        loop
+    ) -> List[Dict[str, Any]]:
+        """获取日线数据 (akshare / Eastmoney, backup source)"""
         end_date = datetime.now()
         # 多获取一些天数，确保有足够数据（考虑周末和节假日，约1个交易日=1.5个自然日）
         # limit * 1.6 能确保获取到足够的交易日数据
@@ -355,14 +554,64 @@ class StockDataService:
         
         return kline_data
     
-    async def _fetch_minute_kline(
-        self, 
-        symbol: str, 
+    async def _fetch_sina_minute(
+        self,
+        symbol: str,
         period: str,  # "1", "5", "15", "30", "60"
         limit: int,
         loop
     ) -> List[Dict[str, Any]]:
-        """获取分钟级数据"""
+        """Fetch minute kline from Sina (CN_MarketData.getKLineData); [] on any failure."""
+        tsym = _tencent_symbol(symbol)
+        count = min(limit * 2, 640) if limit else 640
+        url = (
+            "https://money.finance.sina.com.cn/quotes_service/api/json_v2.php/"
+            f"CN_MarketData.getKLineData?symbol={tsym}&scale={period}&ma=no&datalen={count}"
+        )
+
+        def _request() -> Any:
+            response = requests.get(url, headers=SINA_KLINE_HEADERS, timeout=15)
+            response.raise_for_status()
+            return response.json()
+
+        try:
+            payload = await loop.run_in_executor(None, _request)
+        except Exception as exc:
+            logger.warning(f"Sina minute kline request failed for {tsym} scale={period}: {exc}")
+            return []
+        return _parse_sina_minute(payload, limit)
+
+    async def _fetch_minute_kline(
+        self,
+        symbol: str,
+        period: str,  # "1", "5", "15", "30", "60"
+        limit: int,
+        loop
+    ) -> List[Dict[str, Any]]:
+        """Minute kline: Sina first, akshare fallback, [] when both fail."""
+        try:
+            data = await self._fetch_sina_minute(symbol, period, limit, loop)
+        except Exception as exc:
+            logger.warning(f"Sina minute kline failed for {symbol} scale={period}: {exc}")
+            data = []
+        if data:
+            return data
+        if not AKSHARE_AVAILABLE:
+            return []
+        try:
+            return await self._fetch_minute_kline_akshare(symbol, period, limit, loop)
+        except Exception as exc:
+            logger.warning(f"akshare minute kline fallback failed for {symbol} m{period}: {exc}")
+            return []
+
+    async def _fetch_minute_kline_akshare(
+        self,
+        symbol: str,
+        period: str,  # "1", "5", "15", "30", "60"
+        limit: int,
+        loop
+    ) -> List[Dict[str, Any]]:
+        """获取分钟级数据 (akshare / Eastmoney, backup source)"""
         df = await loop.run_in_executor(
             None,
             lambda: ak.stock_zh_a_hist_min_em(
