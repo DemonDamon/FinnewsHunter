@@ -168,9 +168,10 @@ def split_calls_by_level(valid_calls: list) -> tuple[list, list]:
     return read_calls, write_calls
 
 
-def build_confirm_payload(write_calls: list) -> dict:
+def build_confirm_payload(write_calls: list, pending_actions: list | None = None) -> dict:
     """Build the confirm_required SSE payload for pending write calls."""
     return {
+        "pending_actions": list(pending_actions or []),
         "calls": [
             {
                 "id": _call_field(call, "id"),

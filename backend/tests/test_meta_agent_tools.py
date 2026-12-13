@@ -308,3 +308,20 @@ def test_resolve_stock_falls_back_without_db():
     assert result["candidates"] == [
         {"code": "SH600519", "name": "贵州茅台", "market": "SH"}
     ]
+
+
+def test_stock_codes_filter_is_parenthesized_before_and_conditions():
+    """OR filter must be parenthesized so later AND conditions apply to both sides."""
+    from sqlalchemy import select
+
+    from app.meta_agent.tools import _stock_codes_filter
+    from app.models.news import News
+
+    query = (
+        select(News.id)
+        .where(_stock_codes_filter("SH600519", "600519"))
+        .where(News.sentiment_score.is_(None))
+    )
+    sql = str(query)
+    assert "(stock_codes @>" in sql
+    assert ") AND" in sql

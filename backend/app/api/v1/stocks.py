@@ -256,7 +256,7 @@ async def get_stock_overview(
         # 统计关联新闻
         # 使用 PostgreSQL 原生 ARRAY 查询语法
         stock_codes_filter = text(
-            "stock_codes @> ARRAY[:code1]::varchar[] OR stock_codes @> ARRAY[:code2]::varchar[]"
+            "(stock_codes @> ARRAY[:code1]::varchar[] OR stock_codes @> ARRAY[:code2]::varchar[])"
         ).bindparams(code1=short_code, code2=code)
         
         news_query = select(func.count(News.id)).where(stock_codes_filter)
@@ -357,7 +357,7 @@ async def get_stock_news(
     try:
         # 构建查询 - 使用 PostgreSQL 原生 ARRAY 查询语法
         stock_codes_filter = text(
-            "stock_codes @> ARRAY[:code1]::varchar[] OR stock_codes @> ARRAY[:code2]::varchar[]"
+            "(stock_codes @> ARRAY[:code1]::varchar[] OR stock_codes @> ARRAY[:code2]::varchar[])"
         ).bindparams(code1=short_code, code2=code)
         
         query = select(News).where(stock_codes_filter)
@@ -429,7 +429,7 @@ async def delete_stock_news(
     try:
         # 构建查询 - 使用 PostgreSQL 原生 ARRAY 查询语法
         stock_codes_filter = text(
-            "stock_codes @> ARRAY[:code1]::varchar[] OR stock_codes @> ARRAY[:code2]::varchar[]"
+            "(stock_codes @> ARRAY[:code1]::varchar[] OR stock_codes @> ARRAY[:code2]::varchar[])"
         ).bindparams(code1=short_code, code2=code)
         
         # 先查询要删除的新闻ID列表（用于同时删除关联的分析记录）

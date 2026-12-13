@@ -49,6 +49,7 @@ interface UiMessage {
   actionResults?: ActionResult[]
   toolCalls?: ToolCallView[]
   pendingConfirm?: PendingConfirmCall[]
+  pendingActions?: AgentAction[]
   createdAt: Date
 }
 
@@ -197,7 +198,10 @@ export default function GlobalAgentDrawer() {
   const send = useCallback(
     async (
       rawText: string,
-      opts?: { confirmedToolCalls?: { name: string; arguments: Record<string, unknown> }[] },
+      opts?: {
+        confirmedToolCalls?: { name: string; arguments: Record<string, unknown> }[]
+        pendingUiActions?: AgentAction[]
+      },
     ) => {
       const text = rawText.trim()
       if (!text || sendingRef.current) return
@@ -226,6 +230,9 @@ export default function GlobalAgentDrawer() {
 
       try {
         const context = await buildContext()
+        if (opts?.pendingUiActions?.length) {
+          ;(context as Record<string, unknown>).pendingUiActions = opts.pendingUiActions
+        }
         const history = messagesRef.current
           .filter(m => !m.streaming && m.content)
           .slice(-10)
@@ -296,7 +303,22 @@ export default function GlobalAgentDrawer() {
                     : {},
                 level: typeof c.level === 'string' ? c.level : 'write',
               }))
-            setMessages(prev => prev.map(m => (m.id === asstId ? { ...m, pendingConfirm: calls } : m)))
+            const pendingUiActions: AgentAction[] = Array.isArray(data?.pending_actions)
+              ? data.pending_actions.filter(
+                  (a: any) => a && typeof a === 'object' && typeof a.type === 'string',
+                )
+              : []
+            setMessages(prev =>
+              prev.map(m =>
+                m.id === asstId
+                  ? {
+                      ...m,
+                      pendingConfirm: calls,
+                      pendingActions: pendingUiActions.length ? pendingUiActions : undefined,
+                    }
+                  : m,
+              ),
+            )
           } else if (eventType === 'error') {
             streamError = String(data?.message || '回复失败')
           }
@@ -519,8 +541,13 @@ export default function GlobalAgentDrawer() {
                               disabled={message.streaming}
                               onClick={() => {
                                 const pending = message.pendingConfirm ?? []
+                                const pendingUiActions = message.pendingActions
                                 setMessages(prev =>
-                                  prev.map(m => (m.id === message.id ? { ...m, pendingConfirm: undefined } : m)),
+                                  prev.map(m =>
+                                    m.id === message.id
+                                      ? { ...m, pendingConfirm: undefined, pendingActions: undefined }
+                                      : m,
+                                  ),
                                 )
                                 void send(
                                   '确认执行：' +
@@ -530,6 +557,7 @@ export default function GlobalAgentDrawer() {
                                       name,
                                       arguments: args,
                                     })),
+                                    pendingUiActions,
                                   },
                                 )
                               }}
@@ -542,7 +570,11 @@ export default function GlobalAgentDrawer() {
                               disabled={message.streaming}
                               onClick={() => {
                                 setMessages(prev =>
-                                  prev.map(m => (m.id === message.id ? { ...m, pendingConfirm: undefined } : m)),
+                                  prev.map(m =>
+                                    m.id === message.id
+                                      ? { ...m, pendingConfirm: undefined, pendingActions: undefined }
+                                      : m,
+                                  ),
                                 )
                                 void send('取消执行刚才的操作')
                               }}

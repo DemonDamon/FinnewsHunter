@@ -4,6 +4,7 @@
 """
 import logging
 import json
+import re
 import asyncio
 import threading
 from datetime import datetime, timedelta
@@ -334,7 +335,7 @@ async def run_stock_debate(
         # 获取关联新闻 - 使用 PostgreSQL 原生 ARRAY 查询语法
         from sqlalchemy import text
         stock_codes_filter = text(
-            "stock_codes @> ARRAY[:code1]::varchar[] OR stock_codes @> ARRAY[:code2]::varchar[]"
+            "(stock_codes @> ARRAY[:code1]::varchar[] OR stock_codes @> ARRAY[:code2]::varchar[])"
         ).bindparams(code1=short_code, code2=code)
         
         news_query = select(News).where(stock_codes_filter).order_by(desc(News.publish_time)).limit(10)
@@ -922,7 +923,7 @@ async def run_stock_debate_stream(
     # 获取关联新闻
     from sqlalchemy import text
     stock_codes_filter = text(
-        "stock_codes @> ARRAY[:code1]::varchar[] OR stock_codes @> ARRAY[:code2]::varchar[]"
+        "(stock_codes @> ARRAY[:code1]::varchar[] OR stock_codes @> ARRAY[:code2]::varchar[])"
     ).bindparams(code1=short_code, code2=code)
     
     news_query = select(News).where(stock_codes_filter).order_by(desc(News.publish_time)).limit(10)
@@ -1237,6 +1238,11 @@ _META_AGENT_SYSTEM = """你是 FinnewsHunter 的全局智能体（Meta Agent）�
 - 用户问「最近」时写明时间窗：同时给出近 7 天、近 30 天等对应窗口的数字，不要只报一个不带窗口的数字。
 - 名称类问题先用 resolve_stock 落地为代码再查数；上下文 JSON 的 stockCode 是默认标的，缺省参数优先用它。
 - 回答简洁，用中文（除非上下文 language 为 en）。
+- agent-actions 代码块只能出现在最终回答的末尾；不要把它写在 agent-tools 的同一条消息里（工具轮次的前导语只写纯文本说明，不要带任何代码块），否则该动作不会执行。
+- agent-actions 的围栏头必须逐字写 agent-actions，不要用裸围栏或 ```json 围栏，否则动作不会被执行。
+- 可用工具中标记 (write) 的工具必须通过 agent-tools 发起；发出后系统会自动展示确认框并暂停本轮，等用户确认后你才会拿到执行结果。需要写操作时直接发出 agent-tools 调用，不要只用正文询问或宣布「需要你确认/我现在发起」——正文询问不会触发确认框，操作不会发生；只有工具结果回灌后，才可在正文中报告已执行的结果。
+- 同一轮 agent-tools 可以混合 read 与 write 调用（每轮最多 3 个）：系统会先执行 read，再为 write 弹出确认框。
+- 组合请求（同时要求打开页面等 UI 动作和写工具）顺序：先用 agent-tools 发起所需工具（write 工具先走确认），拿到工具结果后的最终回答里再附 agent-actions 执行 UI 动作。
 """
 
 _META_SETTINGS_PATHS = {
@@ -1323,6 +1329,82 @@ def _validate_meta_actions(raw: Any) -> List[Dict[str, Any]]:
     return out
 
 
+_KNOWN_ACTION_TYPES = {
+    "navigate",
+    "open_stock",
+    "set_theme",
+    "update_settings",
+    "reload_page",
+}
+_AGENT_ACTIONS_MARKER = "```agent-actions"
+_FENCED_BLOCK_RE = re.compile(r"```([^\n`]*)\n(.*?)```", re.DOTALL)
+
+
+def _actions_from_parsed_block(parsed: Any) -> List[Dict[str, Any]]:
+    """Return validated actions only when parsed strictly matches the actions shape."""
+    if isinstance(parsed, dict):
+        items = parsed.get("actions")
+    elif isinstance(parsed, list):
+        items = parsed
+    else:
+        return []
+    if not isinstance(items, list) or not items:
+        return []
+    if not all(
+        isinstance(item, dict) and item.get("type") in _KNOWN_ACTION_TYPES
+        for item in items
+    ):
+        return []
+    return _validate_meta_actions(parsed)
+
+
+def _extract_actions_tolerant(
+    text: str,
+) -> tuple[List[Dict[str, Any]], str]:
+    """Extract meta actions tolerantly and return (actions, cleaned_text).
+
+    The standard agent-actions marker keeps the legacy behavior (cleaned
+    text is everything before the marker). Otherwise, fenced blocks whose
+    JSON content strictly matches the actions shape (top-level list, or a
+    dict carrying ``actions``, every item a dict whose ``type`` is known)
+    and validates to a non-empty action list are treated as action blocks
+    and removed from the cleaned text. Ordinary JSON code blocks that do
+    not match the shape are left untouched.
+    """
+    if _AGENT_ACTIONS_MARKER in text:
+        before, rest = text.split(_AGENT_ACTIONS_MARKER, 1)
+        block = rest.split("```", 1)[0].strip() if "```" in rest else rest.strip()
+        try:
+            actions = _validate_meta_actions(json.loads(block)) if block else []
+        except Exception:
+            actions = []
+        return actions, before
+
+    actions: List[Dict[str, Any]] = []
+    cleaned_parts: List[str] = []
+    last_end = 0
+    found = False
+    for match in _FENCED_BLOCK_RE.finditer(text):
+        language = match.group(1).strip()
+        if language in ("agent-tools", "agent-actions"):
+            continue
+        try:
+            parsed = json.loads(match.group(2))
+        except Exception:
+            continue
+        block_actions = _actions_from_parsed_block(parsed)
+        if not block_actions:
+            continue
+        actions.extend(block_actions)
+        found = True
+        cleaned_parts.append(text[last_end : match.start()])
+        last_end = match.end()
+    if not found:
+        return [], text
+    cleaned_parts.append(text[last_end:])
+    return actions, "".join(cleaned_parts)
+
+
 def _build_meta_tools_catalog(registry: Dict[str, Any]) -> str:
     """Render the tool catalog (name + description + args schema) for the system prompt."""
     lines = []
@@ -1377,7 +1459,6 @@ async def generate_meta_agent_stream(
             messages.append({"role": item.role, "content": item.content[:1500]})
     messages.append({"role": "user", "content": message})
 
-    marker = "```agent-actions"
     ctx = ToolContext(db=db)
 
     if confirmed_tool_calls:
@@ -1439,7 +1520,8 @@ async def generate_meta_agent_stream(
                 "content": "用户已确认执行以下工具，执行结果如下：\n"
                 + build_tool_result_content(
                     confirmed_results + rejected_confirmed_results
-                ),
+                )
+                + "\n若此前你承诺过在确认完成后打开页面、跳转页面或切换主题等 UI 动作，请在最终回答末尾附上 agent-actions 代码块执行该动作。",
             }
         )
 
@@ -1447,6 +1529,10 @@ async def generate_meta_agent_stream(
         return "".join(chunk for chunk in llm_provider.stream(messages))
 
     final_text = ""
+    _ctx_pending = (context or {}).get("pendingUiActions")
+    pending_actions: List[Dict[str, Any]] = (
+        _validate_meta_actions(_ctx_pending) if isinstance(_ctx_pending, list) else []
+    )
     try:
         for round_idx in range(MAX_TOOL_ROUNDS):
             text = collect()
@@ -1455,6 +1541,9 @@ async def generate_meta_agent_stream(
                 final_text = text
                 break
             preamble = text.split(AGENT_TOOLS_MARKER)[0].strip()
+            pre_actions, preamble = _extract_actions_tolerant(preamble)
+            pending_actions.extend(pre_actions)
+            preamble = preamble.strip()
             if preamble:
                 yield sse_event("chunk", {"content": preamble + "\n"})
             valid, rejected = validate_tool_calls(
@@ -1525,7 +1614,10 @@ async def generate_meta_agent_stream(
                         "chunk",
                         {"content": "这一步需要你先确认，我不会自动执行。\n"},
                     )
-                yield sse_event("confirm_required", build_confirm_payload(write_calls))
+                yield sse_event(
+                    "confirm_required",
+                    build_confirm_payload(write_calls, pending_actions),
+                )
                 yield sse_event("complete", {"success": True, "pending_confirm": True})
                 return
             for call in valid:
@@ -1574,16 +1666,18 @@ async def generate_meta_agent_stream(
             )
             final_text = collect()
 
-        actions: List[Dict[str, Any]] = []
-        if marker in final_text:
-            block = final_text.split(marker, 1)[1].split("```")[0].strip()
-            try:
-                actions = _validate_meta_actions(json.loads(block))
-            except Exception:
-                actions = []
-
         visible = _strip_fenced_block(final_text, AGENT_TOOLS_MARKER)
-        visible = visible.split(marker)[0] if marker in visible else visible
+        actions, visible = _extract_actions_tolerant(visible)
+        if pending_actions:
+            merged = _validate_meta_actions(pending_actions + actions)
+            deduped: List[Dict[str, Any]] = []
+            seen_keys = set()
+            for item in merged:
+                key = json.dumps(item, sort_keys=True, ensure_ascii=False)
+                if key not in seen_keys:
+                    seen_keys.add(key)
+                    deduped.append(item)
+            actions = deduped
         for start in range(0, len(visible), 40):
             yield sse_event("chunk", {"content": visible[start : start + 40]})
             await asyncio.sleep(0)

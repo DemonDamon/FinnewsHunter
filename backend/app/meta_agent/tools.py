@@ -58,7 +58,7 @@ def normalize_stock_code(code: str) -> tuple[str, str]:
 def _stock_codes_filter(full_code: str, short_code: str):
     """Build the shared PostgreSQL ARRAY containment filter for stock news."""
     return text(
-        "stock_codes @> ARRAY[:code1]::varchar[] OR stock_codes @> ARRAY[:code2]::varchar[]"
+        "(stock_codes @> ARRAY[:code1]::varchar[] OR stock_codes @> ARRAY[:code2]::varchar[])"
     ).bindparams(code1=short_code, code2=full_code)
 
 

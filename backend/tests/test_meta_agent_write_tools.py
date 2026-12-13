@@ -318,6 +318,7 @@ def test_split_calls_by_level_pure_function():
         "trigger_realtime_crawl",
     ]
     assert build_confirm_payload(write_calls) == {
+        "pending_actions": [],
         "calls": [
             {
                 "id": "t0-1",
