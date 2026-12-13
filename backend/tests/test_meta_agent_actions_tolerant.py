@@ -347,3 +347,117 @@ def test_confirm_payload_carries_preamble_actions():
     assert confirm_data[0]["pending_actions"] == [
         {"type": "open_stock", "code": "SH600519"}
     ]
+
+
+def _run_confirmed_stream(provider, registry, confirmed_tool_calls):
+    """Drive the stream with confirmed tool calls (confirmed pre-execution path)."""
+    from app.api.v1.agents import generate_meta_agent_stream
+
+    async def _collect():
+        events = []
+        async for event in generate_meta_agent_stream(
+            "确认执行：触发定向爬取",
+            {"stockCode": "SH600519"},
+            None,
+            provider,
+            db=None,
+            tool_registry=registry,
+            confirmed_tool_calls=confirmed_tool_calls,
+        ):
+            events.append(event)
+        return events
+
+    return asyncio.run(_collect())
+
+
+def test_announcement_without_tool_call_is_repaired_to_confirm_gate():
+    """AC-1 (announce-repair): announcement-only round is repaired into a write call."""
+    read_counter = []
+    write_counter = []
+    registry = _fake_registry(
+        read_handler=_counting_handler(
+            read_counter, {"total_all": 2, "last_7d": 1, "last_30d": 2, "window_count": 2}
+        ),
+        write_handler=_counting_handler(write_counter, {"success": True}),
+    )
+    first_text = (
+        "我来查一下贵州茅台的新闻情况。\n"
+        "```agent-tools\n"
+        '[{"name": "count_stock_news", "arguments": {"stock_code": "SH600519"}}]\n'
+        "```"
+    )
+    announcement_text = "现在发起批量分析未分析新闻。"
+    write_text = (
+        "我来为你发起批量分析，需要你确认。\n"
+        "```agent-tools\n"
+        '[{"name": "trigger_targeted_crawl", "arguments": {"stock_code": "SH600519"}}]\n'
+        "```"
+    )
+    provider = _ScriptedProvider([first_text, announcement_text, write_text])
+    parsed = _parse_events(_run_stream(provider, registry))
+    kinds = [kind for kind, _ in parsed]
+    chunks = _chunk_texts(parsed)
+
+    assert len(read_counter) == 1
+    assert write_counter == []
+    assert provider.calls == 3
+    assert "confirm_required" in kinds
+    assert all(announcement_text not in chunk for chunk in chunks)
+    assert all("```" not in chunk for chunk in chunks)
+    third_messages = provider.seen_messages[2]
+    assert any(
+        "只用正文宣布了写操作" in item["content"] for item in third_messages
+    )
+
+
+def test_completed_report_is_not_repaired():
+    """AC-2 (announce-repair): completion report is emitted verbatim, no repair."""
+    registry = _fake_registry(
+        read_handler=_counting_handler([], {"total_all": 2})
+    )
+    provider = _ScriptedProvider(["批量情感分析已完成，成功 2 条。"])
+    parsed = _parse_events(_run_stream(provider, registry))
+    kinds = [kind for kind, _ in parsed]
+    chunks = _chunk_texts(parsed)
+
+    assert provider.calls == 1
+    assert "confirm_required" not in kinds
+    assert any("批量情感分析已完成，成功 2 条。" in chunk for chunk in chunks)
+
+
+def test_question_form_inquiry_is_not_repaired():
+    """AC-3 (announce-repair): question-form inquiry is emitted verbatim, no repair."""
+    registry = _fake_registry(
+        read_handler=_counting_handler([], {"total_all": 2})
+    )
+    provider = _ScriptedProvider(["需要我执行批量情感分析吗？"])
+    parsed = _parse_events(_run_stream(provider, registry))
+    kinds = [kind for kind, _ in parsed]
+    chunks = _chunk_texts(parsed)
+
+    assert provider.calls == 1
+    assert "confirm_required" not in kinds
+    assert any("需要我执行批量情感分析吗？" in chunk for chunk in chunks)
+
+
+def test_announcement_after_confirmed_write_executed_is_not_repaired():
+    """AC-4 (announce-repair): announcement after a confirmed write is emitted directly."""
+    write_counter = []
+    registry = _fake_registry(
+        write_handler=_counting_handler(write_counter, {"success": True, "task_id": 7})
+    )
+    provider = _ScriptedProvider(["现在发起批量分析未分析新闻。"])
+    parsed = _parse_events(
+        _run_confirmed_stream(
+            provider,
+            registry,
+            [{"name": "trigger_targeted_crawl", "arguments": {"stock_code": "SH600519"}}],
+        )
+    )
+    kinds = [kind for kind, _ in parsed]
+    chunks = _chunk_texts(parsed)
+
+    assert len(write_counter) == 1
+    assert provider.calls == 1
+    assert "confirm_required" not in kinds
+    assert any("现在发起批量分析未分析新闻。" in chunk for chunk in chunks)

@@ -1405,6 +1405,63 @@ def _extract_actions_tolerant(
     return actions, "".join(cleaned_parts)
 
 
+_ANNOUNCE_COMPLETED_MARKERS = (
+    "已完成",
+    "已启动",
+    "已执行",
+    "执行成功",
+    "分析完成",
+    "completed",
+    "successfully",
+)
+_ANNOUNCE_INTENT_MARKERS = (
+    "现在发起",
+    "我来发起",
+    "这就发起",
+    "即将发起",
+    "我来触发",
+    "这就触发",
+    "马上执行",
+    "我来执行",
+    "这就执行",
+    "需要你确认",
+    "请在确认框",
+    "确认框里确认",
+    "确认框里点确认",
+    "now initiating",
+    "launching",
+    "please confirm",
+    "needs your confirmation",
+)
+_ANNOUNCE_OBJECT_MARKERS = (
+    "批量",
+    "情感分析",
+    "定向爬取",
+    "实时爬取",
+    "快速分析",
+    "爬取",
+    "batch",
+    "sentiment",
+    "crawl",
+    "quick analysis",
+)
+
+
+def _looks_like_unexecuted_write_announcement(text: str) -> bool:
+    """Return True when text announces a write action without emitting it.
+
+    A completion marker vetoes the match first, so reports of finished
+    work never trigger a repair round. Otherwise both an announcement
+    marker and an action-object marker must be present.
+    """
+    lowered = text.lower()
+    if any(marker in lowered for marker in _ANNOUNCE_COMPLETED_MARKERS):
+        return False
+    has_intent = any(marker in lowered for marker in _ANNOUNCE_INTENT_MARKERS)
+    has_object = any(marker in lowered for marker in _ANNOUNCE_OBJECT_MARKERS)
+    return has_intent and has_object
+
+
 def _build_meta_tools_catalog(registry: Dict[str, Any]) -> str:
     """Render the tool catalog (name + description + args schema) for the system prompt."""
     lines = []
@@ -1461,6 +1518,9 @@ async def generate_meta_agent_stream(
 
     ctx = ToolContext(db=db)
 
+    repair_used = False
+    any_write_executed = False
+
     if confirmed_tool_calls:
         raw_confirmed: List[Dict[str, Any]] = []
         for item in confirmed_tool_calls:
@@ -1493,6 +1553,8 @@ async def generate_meta_agent_stream(
                     "level": call.level,
                 },
             )
+        if any(getattr(call, "level", None) == "write" for call in valid_confirmed):
+            any_write_executed = True
         confirmed_results = await execute_tool_calls(ctx, valid_confirmed, registry)
         for call, res in zip(valid_confirmed, confirmed_results):
             yield sse_event(
@@ -1538,6 +1600,29 @@ async def generate_meta_agent_stream(
             text = collect()
             raw_calls = extract_agent_tools(text)
             if raw_calls is None:
+                if (
+                    not repair_used
+                    and not any_write_executed
+                    and round_idx < MAX_TOOL_ROUNDS - 1
+                    and _looks_like_unexecuted_write_announcement(text)
+                ):
+                    repair_used = True
+                    repair_actions, _repair_cleaned = _extract_actions_tolerant(text)
+                    pending_actions.extend(repair_actions)
+                    messages.append({"role": "assistant", "content": text})
+                    messages.append(
+                        {
+                            "role": "user",
+                            "content": (
+                                "检测到你上一条回复只用正文宣布了写操作，但没有发出 agent-tools 调用，"
+                                "该操作不会发生。请立即输出一个 agent-tools 代码块发起对应的写工具调用"
+                                "（工具名与参数严格按可用工具清单；write 工具将由系统弹出确认框，"
+                                "发出后不要再用正文询问）。如果还有打开页面等 UI 动作需求，"
+                                "请留到最终回答末尾的 agent-actions 代码块再写，不要放在本轮。"
+                            ),
+                        }
+                    )
+                    continue
                 final_text = text
                 break
             preamble = text.split(AGENT_TOOLS_MARKER)[0].strip()
@@ -1578,6 +1663,8 @@ async def generate_meta_agent_stream(
                                 "level": call.level,
                             },
                         )
+                    if any(getattr(call, "level", None) == "write" for call in read_calls):
+                        any_write_executed = True
                     read_results = await execute_tool_calls(ctx, read_calls, registry)
                     for call, res in zip(read_calls, read_results):
                         yield sse_event(
@@ -1630,6 +1717,8 @@ async def generate_meta_agent_stream(
                         "level": call.level,
                     },
                 )
+            if any(getattr(call, "level", None) == "write" for call in valid):
+                any_write_executed = True
             results = await execute_tool_calls(ctx, valid, registry)
             for call, res in zip(valid, results):
                 yield sse_event(

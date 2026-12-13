@@ -53,6 +53,45 @@ interface UiMessage {
   createdAt: Date
 }
 
+const STORAGE_KEY = 'fh-global-agent-messages-v1'
+
+function loadStoredMessages(): UiMessage[] {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY)
+    if (!raw) return []
+    const parsed: unknown = JSON.parse(raw)
+    if (!Array.isArray(parsed)) return []
+    const restored: UiMessage[] = []
+    for (const item of parsed) {
+      if (!item || typeof item !== 'object') continue
+      const record = item as Record<string, unknown>
+      if (record.role !== 'user' && record.role !== 'assistant') continue
+      if (typeof record.content !== 'string') continue
+      const createdAt = new Date(record.createdAt as string)
+      restored.push({
+        ...(record as unknown as UiMessage),
+        id: typeof record.id === 'string' && record.id ? record.id : `restored-${restored.length}`,
+        role: record.role,
+        content: record.content,
+        streaming: false,
+        createdAt: Number.isNaN(createdAt.getTime()) ? new Date() : createdAt,
+      })
+    }
+    return restored.slice(-20)
+  } catch {
+    return []
+  }
+}
+
+function saveStoredMessages(messages: UiMessage[]): void {
+  try {
+    const trimmed = messages.slice(-20).map(m => ({ ...m, content: m.content.slice(0, 4000) }))
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(trimmed))
+  } catch {
+    /* ignore quota / unavailable storage */
+  }
+}
+
 function formatConfirmArgs(args: Record<string, unknown>): string {
   return Object.entries(args)
     .map(([key, value]) => `${key}=${value !== null && typeof value === 'object' ? JSON.stringify(value) : String(value)}`)
@@ -91,7 +130,7 @@ export default function GlobalAgentDrawer() {
   const [themePref, setThemePref] = useThemePreference()
 
   const [open, setOpen] = useState(false)
-  const [messages, setMessages] = useState<UiMessage[]>([])
+  const [messages, setMessages] = useState<UiMessage[]>(() => loadStoredMessages())
   const [input, setInput] = useState('')
   const [sending, setSending] = useState(false)
   const [settingsSummary, setSettingsSummary] = useState<SettingsSummary | null>(null)
@@ -103,6 +142,7 @@ export default function GlobalAgentDrawer() {
 
   useEffect(() => {
     messagesRef.current = messages
+    saveStoredMessages(messages)
   }, [messages])
 
   useEffect(() => {
@@ -380,6 +420,11 @@ export default function GlobalAgentDrawer() {
     setSending(false)
     setMessages([])
     setInput('')
+    try {
+      localStorage.removeItem(STORAGE_KEY)
+    } catch {
+      /* ignore unavailable storage */
+    }
   }, [])
 
   const suggestions = zh
