@@ -7,7 +7,7 @@ import json
 import re
 import asyncio
 import threading
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import List, Optional, Dict, Any, AsyncGenerator
 from fastapi import APIRouter, Depends, HTTPException, Query, Body
 from fastapi.responses import StreamingResponse
@@ -1172,6 +1172,7 @@ from app.meta_agent.loop import (
     validate_tool_calls,
 )
 from app.meta_agent.tools import REGISTRY, ToolContext
+from pathlib import Path
 
 class MetaAgentMessage(BaseModel):
     """全局助手对话历史条目"""
@@ -1798,6 +1799,40 @@ async def meta_agent_chat(request: MetaAgentChatRequest, db: AsyncSession = Depe
             "X-Accel-Buffering": "no",
         },
     )
+
+
+class MetaFeedbackRequest(BaseModel):
+    """Global-agent reply feedback event (rating=None means rating cancelled)."""
+
+    session_id: Optional[str] = Field(None, max_length=64)
+    message_id: Optional[str] = Field(None, max_length=64)
+    rating: Optional[str] = Field(None, pattern="^(up|down)$")
+    text: Optional[str] = Field(None, max_length=2000)
+    question: Optional[str] = Field(None, max_length=1000)
+    answer: Optional[str] = Field(None, max_length=2000)
+
+
+_FEEDBACK_PATH = Path(__file__).resolve().parents[3] / ".runtime" / "meta_agent_feedback.jsonl"
+
+
+@router.post("/meta-agent/feedback")
+async def meta_agent_feedback(request: MetaFeedbackRequest):
+    """Append one feedback event as a JSON line for later labelling/attribution."""
+    record = {
+        "ts": datetime.now(timezone.utc).isoformat(),
+        "session_id": request.session_id,
+        "message_id": request.message_id,
+        "rating": request.rating,
+        "text": request.text,
+        "question": request.question,
+        "answer": request.answer,
+    }
+    # Read the module global at call time so tests can monkeypatch _FEEDBACK_PATH.
+    path = _FEEDBACK_PATH
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8") as fh:
+        fh.write(json.dumps(record, ensure_ascii=False) + "\n")
+    return {"success": True}
 
 
 @router.post("/search/execute")

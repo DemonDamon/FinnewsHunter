@@ -14,6 +14,11 @@ import {
   Trash2,
   Square,
   Search,
+  Copy,
+  Check,
+  RotateCcw,
+  ThumbsUp,
+  ThumbsDown,
 } from 'lucide-react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
@@ -59,6 +64,7 @@ interface UiMessage {
   pendingConfirm?: PendingConfirmCall[]
   pendingActions?: AgentAction[]
   segments?: MessageSegment[]
+  feedback?: { rating: 'up' | 'down' | null; text?: string; submittedAt?: number }
   createdAt: Date
 }
 
@@ -101,6 +107,13 @@ function messageSegments(m: UiMessage): MessageSegment[] {
   if (m.content) segs.push({ kind: 'text', text: m.content })
   for (const call of m.toolCalls ?? []) segs.push({ kind: 'tool', call })
   return segs
+}
+
+function plainText(m: UiMessage): string {
+  const texts = messageSegments(m)
+    .filter(s => s.kind === 'text')
+    .map(s => s.text)
+  return texts.length > 0 ? texts.join('\n') : m.content
 }
 
 function sanitizeSegments(raw: unknown): MessageSegment[] | undefined {
@@ -170,6 +183,20 @@ function restoreMessages(raw: unknown): UiMessage[] {
     if (typeof record.content !== 'string') continue
     const createdAt = new Date(record.createdAt as string)
     const segments = sanitizeSegments(record.segments)
+    let feedback: UiMessage['feedback']
+    const rawFeedback = record.feedback
+    if (rawFeedback && typeof rawFeedback === 'object' && !Array.isArray(rawFeedback)) {
+      const fb = rawFeedback as Record<string, unknown>
+      if (fb.rating === 'up' || fb.rating === 'down' || fb.rating === null) {
+        feedback = {
+          rating: fb.rating,
+          ...(typeof fb.text === 'string' ? { text: fb.text } : {}),
+          ...(typeof fb.submittedAt === 'number' && Number.isFinite(fb.submittedAt)
+            ? { submittedAt: fb.submittedAt }
+            : {}),
+        }
+      }
+    }
     restored.push({
       ...(record as unknown as UiMessage),
       id: typeof record.id === 'string' && record.id ? record.id : `restored-${restored.length}`,
@@ -177,6 +204,7 @@ function restoreMessages(raw: unknown): UiMessage[] {
       content: record.content,
       streaming: false,
       segments,
+      feedback,
       createdAt: Number.isNaN(createdAt.getTime()) ? new Date() : createdAt,
     })
   }
@@ -328,6 +356,9 @@ export default function GlobalAgentDrawer() {
   const [settingsSummary, setSettingsSummary] = useState<SettingsSummary | null>(null)
   const [showHistory, setShowHistory] = useState(false)
   const [historyQuery, setHistoryQuery] = useState('')
+  const [feedbackEditorMsgId, setFeedbackEditorMsgId] = useState<string | null>(null)
+  const [feedbackDraft, setFeedbackDraft] = useState('')
+  const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null)
 
   const storeRef = useRef<DrawerStoreV2>(store)
   const messagesRef = useRef<UiMessage[]>([])
@@ -727,12 +758,105 @@ export default function GlobalAgentDrawer() {
     [sendNow],
   )
 
+  const submitFeedback = useCallback(
+    async (message: UiMessage, rating: 'up' | 'down' | null, text?: string | null) => {
+      try {
+        const list = messagesRef.current
+        const idx = list.findIndex(m => m.id === message.id)
+        let question: string | null = null
+        for (let i = idx - 1; i >= 0; i--) {
+          if (list[i].role === 'user') {
+            question = list[i].content.slice(0, 1000)
+            break
+          }
+        }
+        const answerText = plainText(message).slice(0, 2000)
+        const resp = await fetch(`${API_BASE_URL}/agents/meta-agent/feedback`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            session_id: storeRef.current.currentId,
+            message_id: message.id,
+            rating,
+            text: text ?? null,
+            question,
+            answer: answerText || null,
+          }),
+        })
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`)
+      } catch (error) {
+        console.error('Meta feedback failed:', error)
+      }
+    },
+    [],
+  )
+
+  const handleRate = useCallback(
+    (message: UiMessage, rating: 'up' | 'down') => {
+      const current = message.feedback?.rating ?? null
+      if (current === rating) {
+        setMessages(prev =>
+          prev.map(m =>
+            m.id === message.id ? { ...m, feedback: { ...m.feedback, rating: null } } : m,
+          ),
+        )
+        setFeedbackEditorMsgId(cur => (cur === message.id ? null : cur))
+        void submitFeedback(message, null, null)
+        return
+      }
+      setMessages(prev =>
+        prev.map(m =>
+          m.id === message.id ? { ...m, feedback: { ...m.feedback, rating } } : m,
+        ),
+      )
+      setFeedbackEditorMsgId(message.id)
+      setFeedbackDraft(message.feedback?.text ?? '')
+      void submitFeedback(message, rating, null)
+    },
+    [setMessages, submitFeedback],
+  )
+
+  const handleCopyMessage = useCallback(async (message: UiMessage) => {
+    try {
+      await navigator.clipboard.writeText(plainText(message))
+      setCopiedMsgId(message.id)
+      window.setTimeout(() => {
+        setCopiedMsgId(cur => (cur === message.id ? null : cur))
+      }, 1500)
+    } catch {
+      /* clipboard unavailable: swallow */
+    }
+  }, [])
+
+  const handleRetryMessage = useCallback(
+    (msgIdx: number) => {
+      if (sendingRef.current) return
+      let userIdx = -1
+      let userText = ''
+      for (let i = msgIdx - 1; i >= 0; i--) {
+        if (messagesRef.current[i]?.role === 'user') {
+          userIdx = i
+          userText = messagesRef.current[i].content
+          break
+        }
+      }
+      if (userIdx < 0 || !userText) return
+      setMessages(prev => prev.slice(0, userIdx))
+      setFeedbackEditorMsgId(null)
+      setFeedbackDraft('')
+      void send(userText)
+    },
+    [send, setMessages],
+  )
+
   const switchSession = useCallback(
     (id: string) => {
       abortCurrentStream()
       setStore(prev => (prev.currentId === id ? prev : { ...prev, currentId: id }))
       setShowHistory(false)
       setInput('')
+      setFeedbackEditorMsgId(null)
+      setFeedbackDraft('')
     },
     [abortCurrentStream],
   )
@@ -742,6 +866,8 @@ export default function GlobalAgentDrawer() {
     const session = makeEmptySession(zh ? '新对话' : 'New session')
     setStore(prev => ({ version: 2, currentId: session.id, sessions: [session, ...prev.sessions] }))
     setInput('')
+    setFeedbackEditorMsgId(null)
+    setFeedbackDraft('')
   }, [abortCurrentStream, zh])
 
   const deleteSession = useCallback(
@@ -901,7 +1027,7 @@ export default function GlobalAgentDrawer() {
                 </div>
               </div>
             ) : (
-              messages.map(message =>
+              messages.map((message, msgIdx) =>
                 message.role === 'user' ? (
                   <div key={message.id} className="flex flex-row-reverse gap-2">
                     <div className="flex max-w-[75%] flex-col items-end">
@@ -1036,6 +1162,137 @@ export default function GlobalAgentDrawer() {
                           <CheckCircle2 className="h-3 w-3 text-emerald-500" />
                           {(message.durationMs / 1000).toFixed(1)}s
                         </div>
+                      )}
+                      {!message.streaming && (message.content || (message.segments && message.segments.length > 0)) && (
+                        <>
+                          <div className="mt-1 flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => void handleCopyMessage(message)}
+                              aria-label={zh ? '复制' : 'Copy'}
+                              title={zh ? '复制' : 'Copy'}
+                              className="inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-[var(--fh-text-secondary)] transition-colors hover:bg-[var(--fh-surface-hover)] hover:text-[var(--fh-text)] focus:outline-none"
+                            >
+                              {copiedMsgId === message.id ? (
+                                <>
+                                  <Check className="h-3.5 w-3.5 text-[var(--fh-accent)]" />
+                                  <span className="text-[11px]">{zh ? '已复制' : 'Copied'}</span>
+                                </>
+                              ) : (
+                                <Copy className="h-3.5 w-3.5" />
+                              )}
+                            </button>
+                            {msgIdx === messages.length - 1 && !sending && (
+                              <button
+                                type="button"
+                                onClick={() => handleRetryMessage(msgIdx)}
+                                aria-label={zh ? '重试' : 'Retry'}
+                                title={zh ? '重试' : 'Retry'}
+                                className="inline-flex h-6 w-6 items-center justify-center rounded-md text-[var(--fh-text-secondary)] transition-colors hover:bg-[var(--fh-surface-hover)] hover:text-[var(--fh-text)] focus:outline-none"
+                              >
+                                <RotateCcw className="h-3.5 w-3.5" />
+                              </button>
+                            )}
+                            <span className="flex-1" />
+                            <button
+                              type="button"
+                              onClick={() => handleRate(message, 'up')}
+                              aria-label={
+                                message.feedback?.rating === 'up'
+                                  ? zh ? '取消点赞' : 'Remove like'
+                                  : zh ? '点赞' : 'Like'
+                              }
+                              title={
+                                message.feedback?.rating === 'up'
+                                  ? zh ? '取消点赞' : 'Remove like'
+                                  : zh ? '点赞' : 'Like'
+                              }
+                              className={cn(
+                                'inline-flex h-6 w-6 items-center justify-center rounded-md transition-colors hover:bg-[var(--fh-surface-hover)] focus:outline-none',
+                                message.feedback?.rating === 'up'
+                                  ? 'text-[var(--fh-accent)]'
+                                  : 'text-[var(--fh-text-secondary)] hover:text-[var(--fh-text)]',
+                              )}
+                            >
+                              <ThumbsUp
+                                className="h-3.5 w-3.5"
+                                fill={message.feedback?.rating === 'up' ? 'currentColor' : 'none'}
+                              />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleRate(message, 'down')}
+                              aria-label={
+                                message.feedback?.rating === 'down'
+                                  ? zh ? '取消点踩' : 'Remove dislike'
+                                  : zh ? '点踩' : 'Dislike'
+                              }
+                              title={
+                                message.feedback?.rating === 'down'
+                                  ? zh ? '取消点踩' : 'Remove dislike'
+                                  : zh ? '点踩' : 'Dislike'
+                              }
+                              className={cn(
+                                'inline-flex h-6 w-6 items-center justify-center rounded-md transition-colors hover:bg-[var(--fh-surface-hover)] focus:outline-none',
+                                message.feedback?.rating === 'down'
+                                  ? 'text-[var(--fh-accent)]'
+                                  : 'text-[var(--fh-text-secondary)] hover:text-[var(--fh-text)]',
+                              )}
+                            >
+                              <ThumbsDown
+                                className="h-3.5 w-3.5"
+                                fill={message.feedback?.rating === 'down' ? 'currentColor' : 'none'}
+                              />
+                            </button>
+                          </div>
+                          {feedbackEditorMsgId === message.id && (
+                            <div className="mt-1.5 w-full max-w-[340px] rounded-lg border border-[var(--fh-border)] bg-[var(--fh-surface)] px-2.5 py-2">
+                              <textarea
+                                value={feedbackDraft}
+                                onChange={e => setFeedbackDraft(e.target.value)}
+                                maxLength={2000}
+                                rows={2}
+                                placeholder={
+                                  zh
+                                    ? '补充你的反馈（可选），将提交后台标记…'
+                                    : 'Add optional feedback (submitted for labelling)…'
+                                }
+                                aria-label={zh ? '反馈文本' : 'Feedback text'}
+                                className="w-full resize-none bg-transparent text-[12px] text-[var(--fh-text)] outline-none placeholder:text-[var(--fh-text-secondary)]"
+                              />
+                              <div className="mt-1.5 flex gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const rating = message.feedback?.rating ?? null
+                                    if (!rating) return
+                                    const text = feedbackDraft
+                                    setMessages(prev =>
+                                      prev.map(m =>
+                                        m.id === message.id
+                                          ? { ...m, feedback: { rating, text, submittedAt: Date.now() } }
+                                          : m,
+                                      ),
+                                    )
+                                    setFeedbackEditorMsgId(null)
+                                    setFeedbackDraft('')
+                                    void submitFeedback(message, rating, text)
+                                  }}
+                                  className="rounded-md bg-[var(--fh-accent)] px-2.5 py-1 text-[11px] font-medium text-white transition-opacity hover:opacity-90"
+                                >
+                                  {zh ? '提交反馈' : 'Submit feedback'}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setFeedbackEditorMsgId(null)}
+                                  className="rounded-md border border-[var(--fh-border)] px-2.5 py-1 text-[11px] text-[var(--fh-text-secondary)] transition-colors hover:text-[var(--fh-text)]"
+                                >
+                                  {zh ? '收起' : 'Collapse'}
+                                </button>
+                              </div>
+                            </div>
+                          )}
+                        </>
                       )}
                     </div>
                   </div>
