@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="476" viewBox="0 0 1080 476" role="img" aria-labelledby="title desc">
+  <title id="title">三种个股分析模式</title>
+  <desc id="desc">快速分析由单个分析师完成。并行分析时多空同时输出，实时辩论时双方轮流回应，最后均由投资经理汇总。</desc>
+  <style>
+    text { font-family: "Helvetica Neue", Arial, "Liberation Sans", "PingFang SC", "Microsoft YaHei", sans-serif; font-size: 22px; text-anchor: middle; fill: #435577 }
+    .heading { font-size: 26px; font-weight: 700; fill: #0d1c46 }
+    .mode { font-size: 26px; font-weight: 700; fill: #fff }
+    .line { stroke: #174af5; stroke-width: 3; fill: none; stroke-linecap: round; stroke-linejoin: round }
+  </style>
+  <rect width="1080" height="476" fill="#f2f6ff"/>
+  <path stroke="#d0dcf7" stroke-width="2" d="M28 143H1052M28 333H711"/>
+  <g fill="#0d1c46">
+    <rect x="28" y="42" width="244" height="76" rx="13"/>
+    <rect x="28" y="200" width="244" height="76" rx="13" fill="#174af5"/>
+    <rect x="28" y="358" width="244" height="76" rx="13"/>
+  </g>
+  <g class="line" style="stroke:#fff">
+    <path d="M74 61L54 82H66L62 99 83 76H70Z"/>
+    <path d="M54 230H83L76 223M54 246H83L76 239"/>
+    <path d="M52 380H76V398H65L57 405V398H52ZM69 406H77L84 412V406H88V389H84"/>
+  </g>
+  <text class="mode" x="174" y="89">快速分析</text>
+  <text class="mode" x="174" y="247">并行分析</text>
+  <text class="mode" x="174" y="405">实时辩论</text>
+  <!-- The parallel branch splits and rejoins only after both producers finish. -->
+  <g class="line">
+    <path d="M272 80H348M341 73L348 80 341 87M672 80H747M740 73L747 80 740 87"/>
+    <path d="M272 238H300Q312 238 312 226V209Q312 197 324 197H348M312 226V267Q312 279 324 279H348"/>
+    <path d="M341 190L348 197 341 204M341 272L348 279 341 286"/>
+    <path d="M672 197H701Q713 197 713 209V267Q713 279 701 279H672M713 238H747M740 231L747 238 740 245"/>
+    <path d="M272 396H348M341 389L348 396 341 403M672 396H747M740 389L747 396 740 403"/>
+  </g>
+  <g fill="#fff" stroke="#bfd0fa" stroke-width="2">
+    <rect x="356" y="42" width="316" height="76" rx="13"/>
+    <rect x="356" y="165" width="316" height="64" rx="13"/>
+    <rect x="356" y="247" width="316" height="64" rx="13"/>
+    <rect x="356" y="358" width="316" height="76" rx="13"/>
+  </g>
+  <text class="heading" x="514" y="89">单个分析师</text>
+  <g class="line">
+    <path d="M385 206L397 194 405 201 417 188M406 188H417V199"/>
+    <path d="M385 270L397 282 405 275 417 288M406 288H417V277"/>
+  </g>
+  <text class="heading" x="538" y="206">多方论证</text>
+  <text class="heading" x="538" y="288">空方论证</text>
+  <text class="heading" x="514" y="389">多空轮流回应</text>
+  <text x="514" y="419">可在辩论中追问</text>
+  <g fill="#dfebff">
+    <rect x="755" y="42" width="297" height="76" rx="13"/>
+    <rect x="755" y="165" width="297" height="269" rx="13"/>
+  </g>
+  <text class="heading" x="903" y="89">初步判断</text>
+  <g class="line">
+    <path d="M884 217H922Q928 217 928 223V270H879V223Q879 217 884 217ZM890 231H917M890 242H917M890 253H904"/>
+  </g>
+  <text class="heading" x="903" y="313" style="font-size:24px">投资经理</text>
+  <text x="903" y="353">权衡多空证据</text>
+  <text x="903" y="384">归纳结论与风险</text>
+</svg>

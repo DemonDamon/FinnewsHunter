@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="260" viewBox="0 0 1200 260" role="img" aria-labelledby="title">
+  <title id="title">FinnewsHunter</title>
+  <rect width="1200" height="260" fill="#f2f6ff"/>
+  <g transform="translate(210 130)" fill="#174af5">
+    <path d="M-117 0C-80-53-42-77 0-77 40-77 77-54 109-18 77-40 37-60 0-60A60 60 0 0 0-60 0V12L-76-4-97 17Z"/>
+    <path transform="rotate(180)" d="M-117 0C-80-53-42-77 0-77 40-77 77-54 109-18 77-40 37-60 0-60A60 60 0 0 0-60 0V12L-76-4-97 17Z"/>
+    <circle r="49"/>
+    <g stroke="#f2f6ff" fill="none">
+      <path d="M-22-26V21M0-18V39M22-34V11" stroke-width="4"/>
+      <path d="M-22-17V9M0-7V27M22-21V1" stroke-width="13"/>
+    </g>
+  </g>
+  <text x="371" y="168" font-size="109" letter-spacing="-5" font-weight="700" font-family="Helvetica Neue,Arial,sans-serif" textLength="720" lengthAdjust="spacingAndGlyphs" fill="#0d1c46">Finnews<tspan fill="#174af5">Hunter</tspan></text>
+</svg>

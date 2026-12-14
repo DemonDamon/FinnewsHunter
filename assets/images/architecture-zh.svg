@@ -1,0 +1,65 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="554" viewBox="0 0 1080 554" role="img" aria-labelledby="title desc">
+  <title id="title">FinnewsHunter 工作台架构</title>
+  <desc id="desc">React 通过 FastAPI 调用全局助手、个股研究和新闻采集服务。研究工具查询行情与已入库报道，Celery 将采集到的新闻写入 PostgreSQL。</desc>
+  <style>
+    text { font-family: "Helvetica Neue", Arial, "Liberation Sans", "PingFang SC", "Microsoft YaHei", sans-serif; font-size: 22px; fill: #425577 }
+    .heading { font-size: 27px; font-weight: 700; fill: #0d1c46 }
+    .inverse { fill: #fff }
+    .line { stroke: #174af5; stroke-width: 3; fill: none; stroke-linecap: round; stroke-linejoin: round }
+  </style>
+  <rect width="1080" height="554" fill="#f2f6ff"/>
+  <!-- The client and API exchange requests and streaming responses. -->
+  <rect x="28" y="28" width="1024" height="100" rx="15" fill="#0d1c46"/>
+  <g class="line" style="stroke:#91b6ff">
+    <rect x="63" y="60" width="46" height="36" rx="4"/>
+    <path d="M63 71H109M93 71V96M394 78H458M622 78H686M404 68L394 78 404 88M676 68L686 78 676 88"/>
+    <path d="M756 63L741 78 756 93M784 63L799 78 784 93M776 58L764 98"/>
+  </g>
+  <text class="heading inverse" x="130" y="87">React 工作台</text>
+  <text class="inverse" x="540" y="86" text-anchor="middle">HTTP / SSE</text>
+  <text class="heading inverse" x="823" y="87">FastAPI</text>
+  <!-- API routes -->
+  <g class="line">
+    <path d="M887 129V186M887 157H205Q193 157 193 169V186M540 157V186"/>
+    <path d="M186 179L193 186 200 179M533 179L540 186 547 179M880 179L887 186 894 179"/>
+  </g>
+  <g fill="#fff" stroke="#c1d2fb" stroke-width="2">
+    <rect x="28" y="194" width="330" height="174" rx="15"/>
+    <rect x="375" y="194" width="330" height="174" rx="15"/>
+    <rect x="722" y="194" width="330" height="174" rx="15"/>
+  </g>
+  <g class="line">
+    <path d="M55 228H87V250H69L60 258V250H55ZM63 237H79"/>
+    <path d="M406 226V254M417 233V262M428 218V248"/>
+    <path stroke-width="7" d="M406 233V245M417 242V254M428 227V238"/>
+    <circle cx="765" cy="241" r="16"/>
+    <path d="M765 231V241L772 245"/>
+  </g>
+  <text class="heading" x="102" y="250">全局助手</text>
+  <text class="heading" x="450" y="250">个股研究</text>
+  <text class="heading" x="796" y="250">新闻采集</text>
+  <text x="54" y="300">查询新闻与行情</text>
+  <text x="54" y="334">写入前确认操作</text>
+  <text x="401" y="300">快速分析</text>
+  <text x="401" y="334">多空分析与辩论</text>
+  <text x="748" y="300">Celery 调度与执行</text>
+  <text x="748" y="334">Redis 任务队列</text>
+  <!-- Research reads from both sources; workers write to the news store. -->
+  <g class="line">
+    <path d="M193 369V384Q193 396 205 396H692Q704 396 704 408V424M540 369V396M278 396V424M887 369V424"/>
+    <path d="M271 417L278 424 285 417M697 417L704 424 711 417M880 417L887 424 894 417"/>
+  </g>
+  <g fill="#dfebff">
+    <rect x="28" y="432" width="500" height="96" rx="13"/>
+    <rect x="552" y="432" width="500" height="96" rx="13"/>
+  </g>
+  <g class="line">
+    <path d="M62 495V465M62 495H100M69 485L79 475 87 480 100 465"/>
+    <ellipse cx="605" cy="466" rx="18" ry="7"/>
+    <path d="M587 466V494C587 503 623 503 623 494V466M587 480C587 489 623 489 623 480"/>
+  </g>
+  <text class="heading" x="124" y="474">行情服务</text>
+  <text x="124" y="506">腾讯、新浪与 AkShare</text>
+  <text class="heading" x="649" y="474">PostgreSQL</text>
+  <text x="649" y="506">新闻与分析结果</text>
+</svg>
