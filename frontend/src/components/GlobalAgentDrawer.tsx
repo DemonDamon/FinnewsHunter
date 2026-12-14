@@ -330,7 +330,7 @@ interface SettingsSummary {
 
 function AssistantTextBubble({ text, cursor }: { text: string; cursor?: boolean }) {
   return (
-    <div className="max-w-full rounded-2xl rounded-tl-sm border border-[var(--fh-border)] bg-[var(--fh-surface)] px-4 py-2.5 text-sm text-[var(--fh-text)] shadow-sm">
+    <div className="max-w-full rounded-[20px] border border-[var(--fh-border)] bg-[var(--fh-surface-muted)] px-4 py-3 text-sm leading-relaxed text-[var(--fh-text)]">
       <div className="fh-markdown max-w-none">
         <ReactMarkdown remarkPlugins={[remarkGfm]}>{text}</ReactMarkdown>
         {cursor ? (
@@ -345,7 +345,7 @@ function AssistantSegments({ message, zh }: { message: UiMessage; zh: boolean })
   const segs = messageSegments(message)
   if (segs.length === 0) {
     return (
-      <div className="max-w-full rounded-2xl rounded-tl-sm border border-[var(--fh-border)] bg-[var(--fh-surface)] px-4 py-2.5 text-sm text-[var(--fh-text)] shadow-sm">
+      <div className="max-w-full rounded-[20px] border border-[var(--fh-border)] bg-[var(--fh-surface-muted)] px-4 py-3 text-sm leading-relaxed text-[var(--fh-text)]">
         <div className="flex items-center gap-2 text-[var(--fh-text-secondary)]">
           <Loader2 className="h-4 w-4 animate-spin" />
           <span className="text-sm">{zh ? '思考中…' : 'Thinking…'}</span>
@@ -1092,7 +1092,7 @@ export default function GlobalAgentDrawer() {
                         <span className="text-[var(--fh-text-secondary)] opacity-70">{timeLabel(message.createdAt)}</span>
                         <span className="font-medium text-[var(--fh-text-secondary)]">{zh ? '我' : 'Me'}</span>
                       </div>
-                      <div className="rounded-2xl rounded-tr-sm border border-[var(--fh-border)] bg-[var(--fh-surface-muted)] px-4 py-2.5 text-sm text-[var(--fh-text)] shadow-sm">
+                      <div className="rounded-[20px] border border-[var(--fh-border)] bg-[var(--fh-surface-muted)] px-4 py-2.5 text-sm leading-relaxed text-[var(--fh-text)]">
                         {message.content}
                       </div>
                     </div>
