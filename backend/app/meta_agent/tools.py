@@ -9,7 +9,7 @@ Author: Damon Li
 import asyncio
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import Callable, Literal, Optional
+from typing import Any, Callable, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import and_, desc, func, or_, select, text
@@ -118,6 +118,12 @@ class StockCodeArgs(ToolArgs):
     """Shared single stock_code argument."""
 
     stock_code: str = Field(min_length=1, max_length=20)
+
+
+class GetKlineArgs(StockCodeArgs):
+    """Arguments for get_kline. Daily qfq bars only."""
+
+    limit: int = Field(default=60, ge=5, le=120)
 
 
 class CountStockNewsArgs(StockCodeArgs):
@@ -503,6 +509,63 @@ async def _get_realtime_quote(ctx: ToolContext, args: StockCodeArgs) -> dict:
     return {"code": full_code, "quote": quote}
 
 
+def _kline_number(value: Any, digits: int = 2) -> Optional[float]:
+    """Round a kline numeric field; None when the value is not a number."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return round(float(value), digits)
+
+
+async def _get_kline(ctx: ToolContext, args: GetKlineArgs) -> dict:
+    """Return a compact daily qfq price/volume summary, never the full bar list."""
+    full_code, _short_code = normalize_stock_code(args.stock_code)
+    bars = await stock_data_service.get_kline_data(
+        full_code, period="daily", limit=args.limit, adjust="qfq"
+    )
+    if not bars:
+        return {
+            "code": full_code,
+            "period": "daily",
+            "adjust": "qfq",
+            "bars": 0,
+            "latest": None,
+        }
+    first = bars[0] if isinstance(bars[0], dict) else {}
+    latest = bars[-1] if isinstance(bars[-1], dict) else {}
+    volumes = [
+        int(bar.get("volume") or 0)
+        for bar in bars
+        if isinstance(bar, dict)
+    ]
+    avg_volume = int(sum(volumes) / len(volumes)) if volumes else 0
+    first_close = _kline_number(first.get("close"), 4)
+    last_close = _kline_number(latest.get("close"), 4)
+    window_change = None
+    if first_close and last_close is not None:
+        window_change = round((last_close - first_close) / first_close * 100, 2)
+    latest_volume = int(latest.get("volume") or 0) if isinstance(latest.get("volume"), (int, float)) else 0
+    return {
+        "code": full_code,
+        "period": "daily",
+        "adjust": "qfq",
+        "bars": len(bars),
+        "start": first.get("date"),
+        "end": latest.get("date"),
+        "latest": {
+            "date": latest.get("date"),
+            "open": _kline_number(latest.get("open")),
+            "high": _kline_number(latest.get("high")),
+            "low": _kline_number(latest.get("low")),
+            "close": _kline_number(latest.get("close")),
+            "volume": latest_volume,
+            "change_percent": _kline_number(latest.get("change_percent")),
+        },
+        "window_change_percent": window_change,
+        "avg_volume": avg_volume,
+        "latest_volume_vs_avg": round(latest_volume / avg_volume, 2) if avg_volume else None,
+    }
+
+
 async def _get_targeted_crawl_status(ctx: ToolContext, args: StockCodeArgs) -> dict:
     """Return the latest targeted crawl task for a stock, or idle when none."""
     db = _require_db(ctx)
@@ -766,6 +829,17 @@ REGISTRY: dict[str, ToolSpec] = {
         description="查询个股实时行情（可能为空，为空时如实说明暂无行情）。",
         args_model=StockCodeArgs,
         handler=_get_realtime_quote,
+        level="read",
+    ),
+    "get_kline": ToolSpec(
+        name="get_kline",
+        description=(
+            "查询个股日线价量（前复权）：区间起止、最新开高低收、涨跌幅、均量，"
+            "以及最新成交量相对均量。实时行情为空或用户要走势/量能时用本工具；"
+            "bars 为 0 时如实说明暂无 K 线，不要编造价格。"
+        ),
+        args_model=GetKlineArgs,
+        handler=_get_kline,
         level="read",
     ),
     "get_targeted_crawl_status": ToolSpec(

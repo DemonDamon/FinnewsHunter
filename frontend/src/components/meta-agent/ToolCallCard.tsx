@@ -1,4 +1,5 @@
-import { CheckCircle2, Loader2, XCircle } from 'lucide-react'
+import { useState } from 'react'
+import { ChevronRight, Loader2, XCircle } from 'lucide-react'
 import { cn } from '@/lib/utils'
 
 export interface ToolCallView {
@@ -33,7 +34,7 @@ export function toolLabelZh(name: string): string {
 
 function stringifyArgValue(value: unknown): string {
   if (value !== null && typeof value === 'object') {
-    return JSON.stringify(value).slice(0, 60)
+    return JSON.stringify(value).slice(0, 80)
   }
   return String(value)
 }
@@ -52,27 +53,131 @@ function paramSummary(args: Record<string, unknown> | undefined, zh: boolean): s
   return parts.join(' · ')
 }
 
-export function ToolCallCard({ call, zh }: { call: ToolCallView; zh: boolean }) {
+function expandBody(call: ToolCallView, zh: boolean, live: boolean): string | null {
+  if (call.summary && call.summary.trim()) return call.summary.trim()
+  if (call.status === 'running' && !live) return zh ? '未完成' : 'Incomplete'
+  if (!call.arguments) return null
+  const entries = Object.entries(call.arguments)
+  if (entries.length === 0) return null
+  return entries.map(([key, value]) => `${key}: ${stringifyArgValue(value)}`).join('\n')
+}
+
+export function formatElapsed(ms: number): string {
+  const safe = Math.max(0, ms)
+  const totalSeconds = Math.round(safe / 1000)
+  if (totalSeconds < 60) {
+    if (safe < 10000) {
+      const tenths = Math.round(safe / 100) / 10
+      return `${tenths.toFixed(1)}s`
+    }
+    return `${totalSeconds}s`
+  }
+  const minutes = Math.floor(totalSeconds / 60)
+  const seconds = totalSeconds % 60
+  return `${minutes}m${seconds}s`
+}
+
+const rowClass =
+  'group flex w-full min-w-0 items-center gap-1.5 rounded-md px-1.5 py-0.5 text-left text-[12px] text-[var(--fh-text-secondary)] transition-colors hover:bg-[var(--fh-surface-hover)] hover:text-[var(--fh-text)] focus:outline-none'
+
+export function ToolCallCard({
+  call,
+  zh,
+  live = false,
+}: {
+  call: ToolCallView
+  zh: boolean
+  live?: boolean
+}) {
+  const [open, setOpen] = useState(false)
   const label = zh ? (TOOL_LABELS_ZH[call.name] ?? call.name) : call.name
   const params = paramSummary(call.arguments, zh)
+  const body = expandBody(call, zh, live)
+  const spinning = call.status === 'running' && live
+
+  const content = (
+    <>
+      {spinning ? <Loader2 className="h-3 w-3 shrink-0 animate-spin" /> : null}
+      {call.status === 'error' ? <XCircle className="h-3 w-3 shrink-0 text-rose-500" /> : null}
+      <span className="shrink-0">{label}</span>
+      {params ? <span className="min-w-0 truncate">{params}</span> : null}
+      {body ? (
+        <ChevronRight
+          className={cn(
+            'h-3 w-3 shrink-0 opacity-0 transition-transform group-hover:opacity-80',
+            open && 'rotate-90 opacity-80',
+          )}
+        />
+      ) : null}
+    </>
+  )
+
+  if (!body) {
+    return <div className={rowClass}>{content}</div>
+  }
+
   return (
-    <div className="w-full max-w-[340px] rounded-lg border border-[var(--fh-border)] bg-[var(--fh-surface-muted)] px-2 py-1.5 text-[11px] text-[var(--fh-text-secondary)]">
-      <div className="flex min-w-0 items-center gap-1.5">
-        {call.status === 'running' ? (
-          <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
-        ) : call.status === 'done' ? (
-          <CheckCircle2 className={cn('h-3.5 w-3.5 shrink-0 text-emerald-500')} />
-        ) : (
-          <XCircle className="h-3.5 w-3.5 shrink-0 text-rose-600" />
-        )}
-        <span className="shrink-0 font-medium text-[var(--fh-text)]">{label}</span>
-        {params && <span className="min-w-0 truncate">{params}</span>}
-      </div>
-      {call.summary && (
-        <p className="mt-0.5 truncate pl-5" title={call.summary}>
-          {call.summary}
-        </p>
-      )}
+    <div className="w-full min-w-0">
+      <button
+        type="button"
+        className={rowClass}
+        aria-expanded={open}
+        onClick={() => setOpen(value => !value)}
+      >
+        {content}
+      </button>
+      {open ? (
+        <div className="mb-0.5 ml-2 border-l border-[var(--fh-border-strong)] py-0.5 pl-2.5">
+          <p className="whitespace-pre-wrap break-words text-[12px] leading-relaxed text-[var(--fh-text-secondary)]">
+            {body}
+          </p>
+        </div>
+      ) : null}
+    </div>
+  )
+}
+
+export function ToolTrace({
+  calls,
+  durationMs,
+  zh,
+}: {
+  calls: ToolCallView[]
+  durationMs?: number
+  zh: boolean
+}) {
+  const [open, setOpen] = useState(false)
+  const failed = calls.filter(call => call.status === 'error').length
+  const unfinished = calls.filter(call => call.status === 'running').length
+  const settled = durationMs != null && unfinished === 0
+  const head = settled ? (zh ? '已完成' : 'Done') : zh ? '已结束' : 'Stopped'
+  const time = durationMs != null ? formatElapsed(durationMs) : ''
+  const fail = failed > 0 ? (zh ? `${failed} 项未成功` : `${failed} failed`) : ''
+
+  return (
+    <div className="w-full min-w-0">
+      <button
+        type="button"
+        onClick={() => setOpen(value => !value)}
+        aria-expanded={open}
+        className="group inline-flex max-w-full items-center gap-1 rounded-md px-1.5 py-0.5 text-left text-[12px] text-[var(--fh-text-secondary)] transition-colors hover:bg-[var(--fh-surface-hover)] hover:text-[var(--fh-text)] focus:outline-none"
+      >
+        <span className="truncate">
+          {head}
+          {time ? ` ${time}` : ''}
+          {fail ? ` · ${fail}` : ''}
+        </span>
+        <ChevronRight
+          className={cn('h-3 w-3 shrink-0 opacity-60 transition-transform group-hover:opacity-100', open && 'rotate-90')}
+        />
+      </button>
+      {open ? (
+        <div className="mt-0.5 flex flex-col">
+          {calls.map(call => (
+            <ToolCallCard key={call.id} call={call} zh={zh} live={false} />
+          ))}
+        </div>
+      ) : null}
     </div>
   )
 }

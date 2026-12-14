@@ -1171,6 +1171,7 @@ from app.meta_agent.loop import (
     summarize_result,
     validate_tool_calls,
 )
+from app.meta_agent.followups import build_stock_followups, trace_entry
 from app.meta_agent.tools import REGISTRY, ToolContext
 from pathlib import Path
 
@@ -1233,7 +1234,9 @@ _META_AGENT_SYSTEM = """你是 FinnewsHunter 的全局智能体（Meta Agent）�
 可用工具清单（含参数 schema）见系统提示中「可用工具」一节；工具名与参数须严格按清单填写。
 
 规则：
-- 只有用户明确要求改变状态时才发出动作；闲聊或咨询类问题不要发动作。
+- 只有用户明确要求改变状态时才发出动作；闲聊或咨询类问题不要发动作，也不要自动 open_stock 跳转。
+- 若本轮工具已经落到一只股票，界面会在回复下方自动给出「打开 K 线与分析」，以及「继续爬取新闻」「分析未分析新闻情感」「拉取价量并分析」。最终回答点明名称和代码即可，不要假装已经打开页面，也不要自己编造按钮。
+- 用户要价格、涨跌、K 线或价量时：先 get_realtime_quote；行情为空或用户要走势/量能时再 get_kline（日线前复权）。没有工具结果就不要写价格或成交量。
 - 发出动作时，在正文里用一句话说明你将要做什么。
 - 没有工具结果支撑的数字不要编造；工具结果为空或不足时，明说「库里暂无足够数据」，可建议用户去哪个页面查看或触发爬取。
 - 用户问「最近」时写明时间窗：同时给出近 7 天、近 30 天等对应窗口的数字，不要只报一个不带窗口的数字。
@@ -1518,6 +1521,22 @@ async def generate_meta_agent_stream(
     messages.append({"role": "user", "content": message})
 
     ctx = ToolContext(db=db)
+    tool_trace: List[Dict[str, Any]] = []
+
+    def followups_sse(pending_calls: Optional[list] = None) -> Optional[str]:
+        pending_names: set[str] = set()
+        extra: List[Dict[str, Any]] = []
+        for call in pending_calls or []:
+            name = call.get("name") if isinstance(call, dict) else getattr(call, "name", None)
+            if isinstance(name, str):
+                pending_names.add(name)
+            extra.append(trace_entry(call, {"ok": False, "result": {}}))
+        actions = build_stock_followups(
+            list(tool_trace) + extra, pending_write_names=pending_names
+        )
+        if not actions:
+            return None
+        return sse_event("followups", {"actions": actions})
 
     repair_used = False
     any_write_executed = False
@@ -1558,6 +1577,7 @@ async def generate_meta_agent_stream(
             any_write_executed = True
         confirmed_results = await execute_tool_calls(ctx, valid_confirmed, registry)
         for call, res in zip(valid_confirmed, confirmed_results):
+            tool_trace.append(trace_entry(call, res))
             yield sse_event(
                 "tool_result",
                 {
@@ -1668,6 +1688,7 @@ async def generate_meta_agent_stream(
                         any_write_executed = True
                     read_results = await execute_tool_calls(ctx, read_calls, registry)
                     for call, res in zip(read_calls, read_results):
+                        tool_trace.append(trace_entry(call, res))
                         yield sse_event(
                             "tool_result",
                             {
@@ -1706,6 +1727,9 @@ async def generate_meta_agent_stream(
                     "confirm_required",
                     build_confirm_payload(write_calls, pending_actions),
                 )
+                followups_event = followups_sse(write_calls)
+                if followups_event:
+                    yield followups_event
                 yield sse_event("complete", {"success": True, "pending_confirm": True})
                 return
             for call in valid:
@@ -1722,6 +1746,7 @@ async def generate_meta_agent_stream(
                 any_write_executed = True
             results = await execute_tool_calls(ctx, valid, registry)
             for call, res in zip(valid, results):
+                tool_trace.append(trace_entry(call, res))
                 yield sse_event(
                     "tool_result",
                     {
@@ -1773,6 +1798,9 @@ async def generate_meta_agent_stream(
             await asyncio.sleep(0)
         if actions:
             yield sse_event("actions", {"actions": actions})
+        followups_event = followups_sse()
+        if followups_event:
+            yield followups_event
         yield sse_event("complete", {"success": True})
     except Exception as e:
         logger.error(f"Meta agent error: {e}", exc_info=True)

@@ -12,9 +12,10 @@ description: 调用 FinnewsHunter 平台原子能力（个股新闻查数、列�
 - 数字与事实只能引用工具结果；结果为空/不足时明说「库里暂无足够数据」，不要编造数字、标题或行情。
 - 用户问「最近」时写明时间窗：`count_stock_news` 同时返回总量、近 7 天、近 30 天与指定窗口数量，回答必须带时间窗说明。
 - 名称类问题先用 `resolve_stock` 落地为完整代码（带 SH/SZ/BJ 前缀），不要凭记忆写代码。
+- 问价格先 `get_realtime_quote`；行情为空，或用户要 K 线、走势、价量时改用 `get_kline`。没有工具结果就不要写价格或成交量。
 - 写操作（`level=write`）必须先取得用户确认再调用；外部 Agent 侧由宿主的确认 UI 承担，无确认 UI 时必须在对话中先提议并等待用户回复「确认」。
 
-## 工具对照表（注册表全集 14 个）
+## 工具对照表（注册表全集 15 个）
 
 | 工具 | level | 参数 | 一句话说明 |
 |---|---|---|---|
@@ -26,6 +27,7 @@ description: 调用 FinnewsHunter 平台原子能力（个股新闻查数、列�
 | `search_news` | read | `keyword: str, limit: int=10` | 按关键词搜新闻标题与正文 |
 | `get_news_detail` | read | `news_id: int` | 单条新闻详情（正文截断 2000 字，含情感分） |
 | `get_realtime_quote` | read | `stock_code: str` | 实时行情（可能为空，为空如实说明） |
+| `get_kline` | read | `stock_code: str, limit: int=60` | 日线前复权价量摘要（区间、最新 OHLC、涨跌幅、均量）；`bars=0` 表示暂无 K 线 |
 | `get_targeted_crawl_status` | read | `stock_code: str` | 最近一次定向爬取状态，无任务返回 `idle` |
 | `trigger_targeted_crawl` | write | `stock_code: str, stock_name?: str, days: int=30` | 为个股触发定向爬取（须用户确认），有在跑任务则返回既有任务 |
 | `trigger_realtime_crawl` | write | `source: str="sina", force_refresh: bool=false` | 触发一次实时新闻刷新爬取（须用户确认） |

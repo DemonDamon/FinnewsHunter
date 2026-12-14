@@ -216,6 +216,14 @@ def summarize_result(name: str, result: Any) -> str:
         if isinstance(quote, dict) and quote.get("price") is not None:
             return f"{name}: price={quote.get('price')}"
         return f"{name}: no quote"
+    if name == "get_kline" and "bars" in data:
+        latest = data.get("latest") if isinstance(data.get("latest"), dict) else None
+        if not data.get("bars") or not latest:
+            return f"{name}: no kline"
+        return (
+            f"{name}: bars={data.get('bars')}, close={latest.get('close')}, "
+            f"change_percent={latest.get('change_percent')}"
+        )
     if "found" in data:
         return f"{name}: found={data.get('found')}"
     if "status" in data:

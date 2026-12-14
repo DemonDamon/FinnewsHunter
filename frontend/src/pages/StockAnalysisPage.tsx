@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo, useRef, useCallback } from 'react'
-import { useParams, useNavigate } from 'react-router-dom'
+import { useParams, useNavigate, useLocation } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
@@ -116,6 +116,7 @@ export default function StockAnalysisPage() {
   const { lang } = useLanguageStore()
   const { code } = useParams<{ code: string }>()
   const navigate = useNavigate()
+  const location = useLocation()
   const queryClient = useQueryClient()
   const globalDebateDefaults = useSettingsStore((s) => s.debate)
   const globalQuantDefaults = useSettingsStore((s) => s.quant)
@@ -198,6 +199,11 @@ export default function StockAnalysisPage() {
   
   const stockCode = code?.toUpperCase() || 'SH600519'
   const pureCode = extractCode(stockCode)
+
+  useEffect(() => {
+    if (location.hash !== '#kline') return
+    document.getElementById('kline')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }, [location.hash, stockCode])
   
   // 辩论历史 Store
   const { 
@@ -1479,7 +1485,7 @@ export default function StockAnalysisPage() {
       )}
 
           {/* K线图 */}
-          <Card>
+          <Card id="kline" className="scroll-mt-20">
             <CardHeader className="pb-2">
               <div className="flex items-center justify-between flex-wrap gap-4">
                 <div>

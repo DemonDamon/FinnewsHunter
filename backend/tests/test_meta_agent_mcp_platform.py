@@ -305,7 +305,7 @@ def test_default_registry_tools_list_matches_full_registry() -> None:
             assert {tool["name"] for tool in tools} == {
                 f"finnews_platform.{name}" for name in REGISTRY
             }
-            assert len(tools) == len(REGISTRY) == 14
+            assert len(tools) == len(REGISTRY) == 15
             by_name = {tool["name"]: tool for tool in tools}
             for name, spec in REGISTRY.items():
                 tool = by_name[f"finnews_platform.{name}"]

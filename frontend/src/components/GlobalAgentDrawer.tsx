@@ -26,7 +26,7 @@ import { cn } from '@/lib/utils'
 import { llmApi } from '@/lib/api-client'
 import { useAppearanceMode, useThemePreference, applyThemePreference, type ThemePreference } from '@/theme/appearance'
 import { useLanguageStore } from '@/store/useLanguageStore'
-import { ToolCallCard, toolLabelZh, type ToolCallView } from '@/components/meta-agent/ToolCallCard'
+import { ToolCallCard, ToolTrace, toolLabelZh, type ToolCallView } from '@/components/meta-agent/ToolCallCard'
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000/api/v1'
 
@@ -326,6 +326,63 @@ interface SettingsSummary {
   debate_default_mode?: string
   crawl_auto_refresh_seconds?: number
   available_providers?: string[]
+}
+
+function AssistantTextBubble({ text, cursor }: { text: string; cursor?: boolean }) {
+  return (
+    <div className="max-w-full rounded-2xl rounded-tl-sm border border-[var(--fh-border)] bg-[var(--fh-surface)] px-4 py-2.5 text-sm text-[var(--fh-text)] shadow-sm">
+      <div className="fh-markdown max-w-none">
+        <ReactMarkdown remarkPlugins={[remarkGfm]}>{text}</ReactMarkdown>
+        {cursor ? (
+          <span className="ml-1 inline-block h-4 w-2 animate-pulse rounded-sm bg-current opacity-70 align-middle" />
+        ) : null}
+      </div>
+    </div>
+  )
+}
+
+function AssistantSegments({ message, zh }: { message: UiMessage; zh: boolean }) {
+  const segs = messageSegments(message)
+  if (segs.length === 0) {
+    return (
+      <div className="max-w-full rounded-2xl rounded-tl-sm border border-[var(--fh-border)] bg-[var(--fh-surface)] px-4 py-2.5 text-sm text-[var(--fh-text)] shadow-sm">
+        <div className="flex items-center gap-2 text-[var(--fh-text-secondary)]">
+          <Loader2 className="h-4 w-4 animate-spin" />
+          <span className="text-sm">{zh ? '思考中…' : 'Thinking…'}</span>
+        </div>
+      </div>
+    )
+  }
+
+  const streaming = !!message.streaming
+  const toolCalls = segs.flatMap(seg => (seg.kind === 'tool' ? [seg.call] : []))
+  if (!streaming && toolCalls.length > 0) {
+    const texts = segs.filter((seg): seg is Extract<MessageSegment, { kind: 'text' }> => seg.kind === 'text')
+    return (
+      <div className="flex w-full max-w-full flex-col items-start gap-1.5">
+        <ToolTrace calls={toolCalls} durationMs={message.durationMs} zh={zh} />
+        {texts.map((seg, segIdx) => (
+          <AssistantTextBubble key={`text-${segIdx}`} text={seg.text} />
+        ))}
+      </div>
+    )
+  }
+
+  return (
+    <div className="flex w-full max-w-full flex-col items-start gap-1.5">
+      {segs.map((seg, segIdx, all) =>
+        seg.kind === 'text' ? (
+          <AssistantTextBubble
+            key={`text-${segIdx}`}
+            text={seg.text}
+            cursor={streaming && segIdx === all.length - 1}
+          />
+        ) : (
+          <ToolCallCard key={seg.call.id} call={seg.call} zh={zh} live={streaming} />
+        ),
+      )}
+    </div>
+  )
 }
 
 function pageLabel(pathname: string, zh: boolean): string {
@@ -1050,34 +1107,7 @@ export default function GlobalAgentDrawer() {
                         <span className="font-medium text-[var(--fh-text-secondary)]">{zh ? '全局助手' : 'Meta Agent'}</span>
                         <span className="text-[var(--fh-text-secondary)] opacity-70">{timeLabel(message.createdAt)}</span>
                       </div>
-                      {messageSegments(message).length > 0 ? (
-                        <div className="flex w-full max-w-full flex-col items-start gap-1.5">
-                          {messageSegments(message).map((seg, segIdx, segs) =>
-                            seg.kind === 'text' ? (
-                              <div
-                                key={`text-${segIdx}`}
-                                className="max-w-full rounded-2xl rounded-tl-sm border border-[var(--fh-border)] bg-[var(--fh-surface)] px-4 py-2.5 text-sm text-[var(--fh-text)] shadow-sm"
-                              >
-                                <div className="fh-markdown max-w-none">
-                                  <ReactMarkdown remarkPlugins={[remarkGfm]}>{seg.text}</ReactMarkdown>
-                                  {message.streaming && segIdx === segs.length - 1 && (
-                                    <span className="ml-1 inline-block h-4 w-2 animate-pulse rounded-sm bg-current opacity-70 align-middle" />
-                                  )}
-                                </div>
-                              </div>
-                            ) : (
-                              <ToolCallCard key={seg.call.id} call={seg.call} zh={zh} />
-                            ),
-                          )}
-                        </div>
-                      ) : (
-                        <div className="max-w-full rounded-2xl rounded-tl-sm border border-[var(--fh-border)] bg-[var(--fh-surface)] px-4 py-2.5 text-sm text-[var(--fh-text)] shadow-sm">
-                          <div className="flex items-center gap-2 text-[var(--fh-text-secondary)]">
-                            <Loader2 className="h-4 w-4 animate-spin" />
-                            <span className="text-sm">{zh ? '思考中…' : 'Thinking…'}</span>
-                          </div>
-                        </div>
-                      )}
+                      <AssistantSegments message={message} zh={zh} />
                       {message.pendingConfirm && message.pendingConfirm.length > 0 && (
                         <div className="mt-1.5 w-full max-w-[340px] rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-2 text-[11px] text-amber-900">
                           <div className="font-medium">{zh ? '需要你确认后执行' : 'Confirmation required'}</div>
@@ -1157,7 +1187,9 @@ export default function GlobalAgentDrawer() {
                           ))}
                         </div>
                       )}
-                      {message.durationMs != null && !message.streaming && (
+                      {message.durationMs != null &&
+                        !message.streaming &&
+                        !messageSegments(message).some(seg => seg.kind === 'tool') && (
                         <div className="mt-1 flex items-center gap-1 text-[11px] text-[var(--fh-text-secondary)]">
                           <CheckCircle2 className="h-3 w-3 text-emerald-500" />
                           {(message.durationMs / 1000).toFixed(1)}s

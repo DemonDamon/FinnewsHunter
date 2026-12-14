@@ -60,6 +60,7 @@ def test_registry_has_read_and_write_tools():
         "search_news",
         "get_news_detail",
         "get_realtime_quote",
+        "get_kline",
         "get_targeted_crawl_status",
         "trigger_targeted_crawl",
         "trigger_realtime_crawl",
@@ -77,6 +78,7 @@ def test_registry_has_read_and_write_tools():
         "search_news",
         "get_news_detail",
         "get_realtime_quote",
+        "get_kline",
         "get_targeted_crawl_status",
     }
 
