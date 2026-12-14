@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <!-- FinnewsHunter brand mark: matches BrandMark in src/layout/MainLayout.tsx
+       (ink panel #0F172A rounded square + white rising-trend arrow).
+       Stroke is bolder than the in-app mark so it stays legible at 16px tab size. -->
+  <rect width="32" height="32" rx="7" fill="#0F172A"/>
+  <path d="M7.5 21.5 L12.8 15.8 L16.8 18.8 L24 10" fill="none" stroke="#FFFFFF" stroke-width="2.7" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M19.2 10 H24 V14.8" fill="none" stroke="#FFFFFF" stroke-width="2.7" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
