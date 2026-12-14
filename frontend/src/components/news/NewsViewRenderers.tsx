@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import type { News } from '@/types/api'
 import { cn, formatRelativeTime } from '@/lib/utils'
 import HighlightText from '@/components/HighlightText'
+import NewsTicker from './NewsTicker'
 import { useGlobalI18n } from '@/store/useLanguageStore'
 import {
   Check,
@@ -13,6 +14,7 @@ import {
   Minus,
   ChevronDown,
   ChevronUp,
+  ExternalLink,
 } from 'lucide-react'
 import {
   cleanNewsSnippet,
@@ -31,7 +33,7 @@ export interface SharedViewProps {
   onCheckboxClick: (news: News, e: React.MouseEvent) => void
   analyzingNewsId: number | null
   onAnalyze: (newsId: number) => void
-  onOpenDrawer: (newsId: number) => void
+  onRead: (newsId: number) => void
   expandedStocks: Set<number>
   onToggleStockExpand: (newsId: number) => void
   searchQuery: string
@@ -66,9 +68,11 @@ function SentimentPill({ score, zh }: { score: number | null; zh: boolean }) {
 
 function SelectBox({
   checked,
+  zh,
   onClick,
 }: {
   checked: boolean
+  zh: boolean
   onClick: (e: React.MouseEvent) => void
 }) {
   return (
@@ -81,10 +85,23 @@ function SelectBox({
           ? 'border-[var(--fh-accent)] bg-[var(--fh-accent)] text-white'
           : 'border-[var(--fh-border-strong)] bg-[var(--fh-surface)] hover:border-[var(--fh-accent)]'
       )}
-      aria-label={checked ? '取消选择' : '选择'}
+      aria-pressed={checked}
+      aria-label={checked ? (zh ? '取消选择' : 'Deselect') : (zh ? '选择' : 'Select')}
     >
       {checked && <Check className="h-3 w-3" strokeWidth={2.5} />}
     </button>
+  )
+}
+
+function SourceLink({ url, zh }: { url: string; zh: boolean }) {
+  if (!/^https?:\/\//i.test(url)) return null
+  const text = zh ? '打开原文' : 'Open source'
+  return (
+    <a href={url} target="_blank" rel="noreferrer" aria-label={text} title={text}
+      className="inline-flex h-7 w-6 shrink-0 items-center justify-center text-[var(--fh-text-secondary)] hover:text-[var(--fh-accent)]"
+    >
+      <ExternalLink size={14} />
+    </a>
   )
 }
 
@@ -122,7 +139,7 @@ export function NewsWireView({
   onCheckboxClick,
   analyzingNewsId,
   onAnalyze,
-  onOpenDrawer,
+  onRead,
   searchQuery,
   zh,
   onQuickFilterSentiment,
@@ -163,9 +180,9 @@ export function NewsWireView({
   const safeTotal = Math.max(stats.total, 1)
 
   return (
-    <div className="mx-auto grid max-w-[1400px] grid-cols-1 gap-6 xl:grid-cols-12">
+    <div className="fh-news-wire mx-auto grid max-w-[1400px] gap-5">
       {/* Left 9 Columns: 7x24 Wire Timeline */}
-      <div className="space-y-5 xl:col-span-9">
+      <div className="min-w-0 space-y-5">
         {grouped.map((group) => (
           <section key={group.dateKey} className="fh-panel overflow-hidden">
             <div className="flex items-center justify-between border-b border-[var(--fh-border)] bg-[var(--fh-surface-muted)]/60 px-5 py-2">
@@ -192,14 +209,16 @@ export function NewsWireView({
                 return (
                   <article
                     key={news.id}
+                    data-news-id={news.id}
                     onClick={(e) => onCardClick(news, e)}
                     className={cn(
-                      'group flex cursor-pointer items-start gap-4 px-5 py-3.5 transition-colors hover:bg-[var(--fh-surface-hover)]',
+                      'fh-news-row group flex cursor-pointer items-start gap-4 px-5 py-3.5 transition-colors hover:bg-[var(--fh-surface-hover)]',
                       isSelected && 'bg-[var(--fh-accent-soft)]/50'
                     )}
                   >
                     <div className="flex w-[74px] shrink-0 items-center gap-2.5 pt-0.5">
                       <SelectBox
+                        zh={zh}
                         checked={isSelected}
                         onClick={(e) => {
                           e.stopPropagation()
@@ -241,31 +260,21 @@ export function NewsWireView({
                           </span>
 
                           {news.stock_codes?.slice(0, 5).map((code) => (
-                            <button
-                              key={code}
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation()
-                                navigate(`/stock/${code}`)
-                              }}
-                              className="font-mono-num inline-flex items-center gap-0.5 rounded border border-[var(--fh-border)] bg-[var(--fh-surface-muted)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--fh-text)] transition-colors hover:border-[var(--fh-accent)] hover:text-[var(--fh-accent)]"
-                            >
-                              <span>{code}</span>
-                              <ArrowUpRight className="h-2.5 w-2.5 opacity-60" />
-                            </button>
+                            <NewsTicker key={code} code={code} zh={zh} />
                           ))}
                         </div>
 
                         <div className="flex items-center gap-2 opacity-80 transition-opacity group-hover:opacity-100">
+                          <SourceLink url={news.url} zh={zh} />
                           <button
                             type="button"
                             onClick={(e) => {
                               e.stopPropagation()
-                              onOpenDrawer(news.id)
+                              onRead(news.id)
                             }}
                             className="text-xs font-medium text-[var(--fh-text-secondary)] hover:text-[var(--fh-text)]"
                           >
-                            {zh ? '正文' : 'Read'}
+                            {zh ? '研读' : 'Read'}
                           </button>
                           <QuietAnalyzeButton
                             analyzed={news.sentiment_score !== null}
@@ -288,7 +297,7 @@ export function NewsWireView({
       </div>
 
       {/* Right 3 Columns: Clean Telemetry Sidebar */}
-      <aside className="space-y-4 xl:col-span-3">
+      <aside className="space-y-4">
         {/* Hot Mentioned Tickers */}
         <div className="fh-panel p-4">
           <div className="flex items-center justify-between">
@@ -304,9 +313,10 @@ export function NewsWireView({
             <div className="mt-3 space-y-2.5">
               {topTickers.map(({ code, count }) => (
                 <div key={code} className="group flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => onQuickFilterTicker?.(code)}
+                  <NewsTicker
+                    code={code}
+                    zh={zh}
+                    onSelect={onQuickFilterTicker}
                     className="min-w-0 flex-1 text-left"
                   >
                     <div className="flex items-center justify-between text-xs">
@@ -323,7 +333,7 @@ export function NewsWireView({
                         style={{ width: `${Math.max(10, (count / maxTickerCount) * 100)}%` }}
                       />
                     </div>
-                  </button>
+                  </NewsTicker>
                   <button
                     type="button"
                     onClick={() => navigate(`/stock/${code}`)}
@@ -411,14 +421,13 @@ export function NewsEditorialView({
   onCheckboxClick,
   analyzingNewsId,
   onAnalyze,
-  onOpenDrawer,
+  onRead,
   expandedStocks,
   onToggleStockExpand,
   searchQuery,
   zh,
 }: SharedViewProps) {
   const t = useGlobalI18n()
-  const navigate = useNavigate()
   const [lead, ...rest] = items
 
   return (
@@ -426,12 +435,14 @@ export function NewsEditorialView({
       {/* Clean Lead Story Panel (No dark promo box) */}
       {lead && (
         <article
+          data-news-id={lead.id}
           onClick={(e) => onCardClick(lead, e)}
           className="fh-panel group cursor-pointer p-6 transition-colors hover:border-[var(--fh-border-strong)]"
         >
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
             <div className="flex items-center gap-2.5">
               <SelectBox
+                zh={zh}
                 checked={selectedNewsIds.has(lead.id)}
                 onClick={(e) => {
                   e.stopPropagation()
@@ -460,27 +471,17 @@ export function NewsEditorialView({
           <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-[var(--fh-border)] pt-3.5">
             <div className="flex flex-wrap items-center gap-1.5">
               {lead.stock_codes?.slice(0, 6).map((code) => (
-                <button
-                  key={code}
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation()
-                    navigate(`/stock/${code}`)
-                  }}
-                  className="font-mono-num inline-flex items-center gap-0.5 rounded border border-[var(--fh-border)] bg-[var(--fh-surface-muted)] px-2 py-0.5 text-xs font-medium text-[var(--fh-text)] hover:border-[var(--fh-accent)] hover:text-[var(--fh-accent)]"
-                >
-                  <span>{code}</span>
-                  <ArrowUpRight className="h-3 w-3 opacity-60" />
-                </button>
+                <NewsTicker key={code} code={code} zh={zh} />
               ))}
             </div>
 
             <div className="flex items-center gap-3">
+              <SourceLink url={lead.url} zh={zh} />
               <button
                 type="button"
                 onClick={(e) => {
                   e.stopPropagation()
-                  onOpenDrawer(lead.id)
+                  onRead(lead.id)
                 }}
                 className="text-xs font-medium text-[var(--fh-text-secondary)] hover:text-[var(--fh-text)]"
               >
@@ -502,7 +503,7 @@ export function NewsEditorialView({
 
       {/* 2-Column Clean Broadsheet Grid */}
       {rest.length > 0 && (
-        <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
+        <div className="fh-news-editorial grid gap-4">
           {rest.map((news) => {
             const isSelected = selectedNewsIds.has(news.id)
             const sentimentBorder =
@@ -515,6 +516,7 @@ export function NewsEditorialView({
             return (
               <article
                 key={news.id}
+                data-news-id={news.id}
                 onClick={(e) => onCardClick(news, e)}
                 className={cn(
                   'fh-panel group flex cursor-pointer flex-col overflow-hidden transition-colors hover:border-[var(--fh-border-strong)]',
@@ -533,6 +535,7 @@ export function NewsEditorialView({
                 <div className="flex items-center justify-between gap-2 px-5 pt-4">
                   <div className="flex items-center gap-2.5 text-xs">
                     <SelectBox
+                      zh={zh}
                       checked={isSelected}
                       onClick={(e) => {
                         e.stopPropagation()
@@ -566,18 +569,7 @@ export function NewsEditorialView({
                         ? news.stock_codes
                         : news.stock_codes.slice(0, 6)
                       ).map((code) => (
-                        <button
-                          key={code}
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation()
-                            navigate(`/stock/${code}`)
-                          }}
-                          className="font-mono-num inline-flex items-center gap-0.5 rounded border border-[var(--fh-border)] bg-[var(--fh-surface-muted)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--fh-text)] hover:border-[var(--fh-accent)] hover:text-[var(--fh-accent)]"
-                        >
-                          <span>{code}</span>
-                          <ArrowUpRight className="h-3 w-3 opacity-60" />
-                        </button>
+                        <NewsTicker key={code} code={code} zh={zh} />
                       ))}
                       {news.stock_codes.length > 6 && (
                         <button
@@ -605,11 +597,12 @@ export function NewsEditorialView({
                 </div>
 
                 <div className="flex items-center justify-between border-t border-[var(--fh-border)] px-5 py-2.5">
+                  <SourceLink url={news.url} zh={zh} />
                   <button
                     type="button"
                     onClick={(e) => {
                       e.stopPropagation()
-                      onOpenDrawer(news.id)
+                      onRead(news.id)
                     }}
                     className="text-xs font-medium text-[var(--fh-text-secondary)] hover:text-[var(--fh-text)]"
                   >
@@ -644,16 +637,15 @@ export function NewsTableView({
   onCheckboxClick,
   analyzingNewsId,
   onAnalyze,
+  onRead,
   searchQuery,
   zh,
 }: SharedViewProps) {
-  const navigate = useNavigate()
-
   return (
     <div className="mx-auto max-w-[1440px]">
       <div className="fh-panel overflow-hidden">
         <div className="overflow-x-auto">
-          <table className="w-full border-collapse text-left">
+          <table className="w-full min-w-[820px] table-fixed border-collapse text-left">
             <thead>
               <tr className="border-b border-[var(--fh-border)] bg-[var(--fh-surface-muted)]/70 text-[11px] font-semibold text-[var(--fh-text-secondary)]">
                 <th className="w-10 px-4 py-2.5" />
@@ -662,7 +654,7 @@ export function NewsTableView({
                 <th className="w-28 px-3 py-2.5">{zh ? '来源' : 'Source'}</th>
                 <th className="px-3 py-2.5">{zh ? '标题与摘要' : 'Headline & Summary'}</th>
                 <th className="w-36 px-3 py-2.5">{zh ? '关联标的' : 'Tickers'}</th>
-                <th className="w-24 px-4 py-2.5 text-right">{zh ? '操作' : 'Action'}</th>
+                <th className="w-32 px-4 py-2.5 text-right">{zh ? '操作' : 'Action'}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[var(--fh-border)] text-xs">
@@ -673,6 +665,7 @@ export function NewsTableView({
                 return (
                   <tr
                     key={news.id}
+                    data-news-id={news.id}
                     onClick={(e) => onCardClick(news, e)}
                     className={cn(
                       'group cursor-pointer transition-colors hover:bg-[var(--fh-surface-hover)]',
@@ -681,6 +674,7 @@ export function NewsTableView({
                   >
                     <td className="px-4 py-2.5 align-middle">
                       <SelectBox
+                        zh={zh}
                         checked={isSelected}
                         onClick={(e) => {
                           e.stopPropagation()
@@ -698,9 +692,9 @@ export function NewsTableView({
                       {getSourceDisplayName(news.source, zh)}
                     </td>
                     <td className="max-w-[560px] px-3 py-2.5 align-middle">
-                      <div className="truncate text-[13px] font-medium text-[var(--fh-text)] transition-colors group-hover:text-[var(--fh-accent)]">
+                      <button type="button" onClick={() => onRead(news.id)} className="block w-full truncate text-left text-[13px] font-medium text-[var(--fh-text)] transition-colors group-hover:text-[var(--fh-accent)]">
                         <HighlightText text={news.title} highlight={searchQuery} />
-                      </div>
+                      </button>
                       {snippet && (
                         <div className="mt-0.5 truncate text-[11.5px] text-[var(--fh-text-secondary)]">
                           <HighlightText text={snippet} highlight={searchQuery} />
@@ -711,17 +705,7 @@ export function NewsTableView({
                       {news.stock_codes && news.stock_codes.length > 0 ? (
                         <div className="flex flex-wrap gap-1">
                           {news.stock_codes.slice(0, 2).map((code) => (
-                            <button
-                              key={code}
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation()
-                                navigate(`/stock/${code}`)
-                              }}
-                              className="font-mono-num rounded border border-[var(--fh-border)] bg-[var(--fh-surface-muted)] px-1.5 py-0.5 text-[10.5px] font-medium text-[var(--fh-text)] hover:border-[var(--fh-accent)] hover:text-[var(--fh-accent)]"
-                            >
-                              {code}
-                            </button>
+                            <NewsTicker key={code} code={code} zh={zh} />
                           ))}
                           {news.stock_codes.length > 2 && (
                             <span className="font-mono-num self-center text-[10.5px] text-[var(--fh-text-secondary)]">
@@ -733,7 +717,8 @@ export function NewsTableView({
                         <span className="text-[var(--fh-text-secondary)]/45">—</span>
                       )}
                     </td>
-                    <td className="whitespace-nowrap px-4 py-2.5 text-right align-middle">
+                    <td className="whitespace-nowrap px-3 py-2.5 text-right align-middle">
+                      <SourceLink url={news.url} zh={zh} />
                       <QuietAnalyzeButton
                         analyzed={news.sentiment_score !== null}
                         loading={analyzingNewsId === news.id}

@@ -1,0 +1,98 @@
+.fh-settings {
+  --settings-gutter: clamp(16px, 3cqi, 32px);
+  overflow-wrap: anywhere;
+}
+.fh-settings .settings-navigation {
+  width: 220px;
+  flex: none;
+  padding: 24px 16px;
+  border-right: 1px solid var(--fh-border);
+  overflow-y: auto;
+}
+.fh-settings .settings-navigation h1 { margin: 0 10px 20px }
+.fh-settings .settings-navigation select { display: none }
+.fh-settings .settings-navigation nav,
+.fh-settings .settings-provider-list { display: grid; gap: 4px; grid-template-columns: minmax(0, 1fr) }
+.fh-settings .settings-content { padding: 24px var(--settings-gutter) 32px }
+.fh-settings .settings-save { padding: 12px var(--settings-gutter) }
+.fh-settings :is(input, textarea, select) {
+  min-width: 0;
+  max-width: 100%;
+  color: var(--fh-text);
+  accent-color: var(--fh-accent);
+}
+.fh-settings :is(input:not([type="range"]), textarea, select) {
+  background-color: var(--fh-surface);
+  border-color: var(--fh-border-strong);
+  border-radius: 8px;
+}
+.fh-settings :is(input, textarea, select):focus-visible {
+  border-color: var(--fh-accent);
+  outline: 2px solid var(--fh-accent-soft);
+  outline-offset: 1px;
+}
+.fh-settings :is(.fh-provider-side, .fh-provider-detail, .grid > *) { min-width: 0 }
+.fh-settings .settings-segments button { flex: 1 0 auto; min-height: 32px }
+.fh-settings .settings-row > :last-child { margin-left: auto }
+.fh-settings .settings-provider-dialog {
+  margin: auto;
+  padding: 0;
+  width: min(448px, calc(100vw - 32px));
+  max-height: calc(100dvh - 48px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--fh-border);
+  border-radius: 14px;
+  color: var(--fh-text);
+  background: var(--fh-surface);
+  box-shadow: 0 16px 48px var(--fh-sheet-ring);
+}
+.fh-settings .settings-provider-dialog::backdrop { background: rgba(10, 25, 53, .32) }
+.fh-settings :is(.settings-provider-dialog, .settings-save) .h-8 { min-height: 36px }
+@container desk (max-width: 1019px) {
+  .fh-settings { flex-direction: column }
+  .fh-settings .settings-navigation {
+    width: auto;
+    border-right: 0;
+    border-bottom: 1px solid var(--fh-border);
+    padding: 16px var(--settings-gutter) 10px;
+  }
+  .fh-settings .settings-navigation h1 { margin: 0 0 10px }
+  .fh-settings .settings-navigation nav {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+  }
+  .fh-settings .settings-navigation nav button { width: auto; gap: 6px; padding-inline: 8px }
+  .fh-settings .settings-caption { display: none }
+  .fh-settings .settings-content { padding-top: 16px }
+}
+@container desk (max-width: 799px) {
+  .fh-settings .settings-navigation {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding-block: 12px;
+  }
+  .fh-settings .settings-navigation h1 { margin: 0; font-size: 18px }
+  .fh-settings .settings-navigation nav { display: none }
+  .fh-settings .settings-navigation select { display: block; max-width: 64% }
+}
+@container (max-width: 759px) {
+  .fh-settings .settings-provider-list {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
+    max-height: 154px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 2px;
+  }
+  .fh-settings .sm\:grid-cols-5 { grid-template-columns: repeat(3, minmax(0, 1fr)) }
+}
+@container (max-width: 600px) {
+  .fh-settings .settings-card:not(.p-0), .fh-settings .fh-provider-detail { padding: 14px }
+  .fh-settings :is(.sm\:grid-cols-2, .sm\:grid-cols-3) { grid-template-columns: minmax(0, 1fr) }
+  .fh-settings :is(.sm\:grid-cols-4, .sm\:grid-cols-5) { grid-template-columns: repeat(2, minmax(0, 1fr)) }
+  .fh-settings .settings-segments:has(button:nth-child(4)) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)) }
+  .fh-settings .settings-save { padding-block: 10px }
+}

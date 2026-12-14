@@ -8,7 +8,7 @@
  */
 
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '../ui/card';
+import { Card, CardContent, CardHeader, CardTitle } from '../ui/card';
 import { Button } from '../ui/button';
 import { Badge } from '../ui/badge';
 import { 
@@ -19,7 +19,7 @@ import {
   Play, Square, RefreshCw, Activity, 
   TrendingUp, Zap, CheckCircle2, AlertCircle 
 } from 'lucide-react';
-import { useGlobalI18n } from '@/store/useLanguageStore';
+import { useGlobalI18n, useLanguageStore } from '@/store/useLanguageStore';
 import { useSettingsStore } from '@/store/useSettingsStore';
 
 interface TrainingMetrics {
@@ -45,6 +45,7 @@ const TrainingMonitor: React.FC<TrainingMonitorProps> = ({
   onTrainingComplete,
 }) => {
   const t = useGlobalI18n();
+  const zh = useLanguageStore(s => s.lang === 'zh');
   const [status, setStatus] = useState<TrainingStatus>('idle');
   const [progress, setProgress] = useState(0);
   const [currentMetrics, setCurrentMetrics] = useState<TrainingMetrics | null>(null);
@@ -93,6 +94,9 @@ const TrainingMonitor: React.FC<TrainingMonitorProps> = ({
 
       const decoder = new TextDecoder();
       let buffer = '';
+      let currentEvent = '';
+      let currentData = '';
+      let ended = false;
 
       while (true) {
         const { done, value } = await reader.read();
@@ -101,11 +105,8 @@ const TrainingMonitor: React.FC<TrainingMonitorProps> = ({
         buffer += decoder.decode(value, { stream: true });
 
         // 解析 SSE 事件
-        const lines = buffer.split('\n');
+        const lines = buffer.split(/\r?\n/);
         buffer = lines.pop() || '';
-
-        let currentEvent = '';
-        let currentData = '';
 
         for (const line of lines) {
           if (line.startsWith('event: ')) {
@@ -116,6 +117,7 @@ const TrainingMonitor: React.FC<TrainingMonitorProps> = ({
             try {
               const data = JSON.parse(currentData);
               handleSSEEvent(currentEvent, data);
+              if (currentEvent === 'complete' || currentEvent === 'error') ended = true;
             } catch (e) {
               console.error('Failed to parse SSE data:', currentData);
             }
@@ -124,6 +126,7 @@ const TrainingMonitor: React.FC<TrainingMonitorProps> = ({
           }
         }
       }
+      if (!ended) throw new Error(t.alphaMining.training.trainingFailed);
     } catch (err: any) {
       if (err.name !== 'AbortError') {
         console.error('Training error:', err);
@@ -202,11 +205,8 @@ const TrainingMonitor: React.FC<TrainingMonitorProps> = ({
           <div>
             <CardTitle className="flex items-center gap-2">
               <Zap className="w-5 h-5 text-amber-500" />
-              {t.alphaMining.training.title}
+              {zh ? '因子训练' : 'Factor training'}
             </CardTitle>
-            <CardDescription>
-              {t.alphaMining.training.desc}
-            </CardDescription>
           </div>
           <Badge className={statusConfig[status].color}>
             {statusConfig[status].icon}
@@ -258,9 +258,9 @@ const TrainingMonitor: React.FC<TrainingMonitorProps> = ({
               {t.alphaMining.training.stop}
             </Button>
           ) : (
-            <Button onClick={startTraining} disabled={status !== 'idle'}>
+            <Button onClick={startTraining}>
               <Play className="w-4 h-4 mr-1" />
-              {t.alphaMining.training.start}
+              {status === 'error' ? (zh ? '重试' : 'Retry') : t.alphaMining.training.start}
             </Button>
           )}
         </div>
@@ -279,7 +279,7 @@ const TrainingMonitor: React.FC<TrainingMonitorProps> = ({
           </div>
           {currentMetrics && (
             <div className="text-xs text-gray-500">
-              Step {currentMetrics.step} / {numSteps}
+              {zh ? '步数' : 'Step'} {currentMetrics.step} / {numSteps}
             </div>
           )}
         </div>
@@ -298,7 +298,7 @@ const TrainingMonitor: React.FC<TrainingMonitorProps> = ({
         {currentMetrics?.best_formula && (
           <div className="p-3 bg-emerald-50 rounded-lg border border-emerald-200">
             <div className="text-xs text-emerald-600 font-medium mb-1">{t.alphaMining.training.bestFactor}</div>
-            <code className="text-sm font-mono text-emerald-800">
+            <code className="text-sm font-mono text-[var(--fh-text)]">
               {currentMetrics.best_formula}
             </code>
           </div>
@@ -311,7 +311,7 @@ const TrainingMonitor: React.FC<TrainingMonitorProps> = ({
             <div className="h-64">
               <ResponsiveContainer width="100%" height="100%">
                 <LineChart data={history}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
+                  <CartesianGrid strokeDasharray="3 3" stroke="var(--fh-border)" />
                   <XAxis 
                     dataKey="step" 
                     tick={{ fontSize: 10 }}
@@ -330,9 +330,9 @@ const TrainingMonitor: React.FC<TrainingMonitorProps> = ({
                   />
                   <Tooltip
                     contentStyle={{
-                      backgroundColor: 'rgba(255, 255, 255, 0.95)',
+                      backgroundColor: 'var(--fh-surface)',
                       borderRadius: '8px',
-                      border: '1px solid #e5e7eb',
+                      border: '1px solid var(--fh-border)',
                       fontSize: 12,
                     }}
                   />
@@ -374,7 +374,7 @@ const TrainingMonitor: React.FC<TrainingMonitorProps> = ({
 
         {/* 错误信息 */}
         {error && (
-          <div className="p-3 bg-red-50 rounded-lg border border-red-200">
+          <div role="alert" className="p-3 bg-red-50 rounded-lg border border-red-200">
             <div className="text-sm text-red-600">{error}</div>
           </div>
         )}

@@ -6,6 +6,7 @@ import { useState, useMemo, useEffect } from 'react'
 import { formatRelativeTime, cn } from '@/lib/utils'
 import NewsDetailDrawer from '@/components/NewsDetailDrawer'
 import { useGlobalI18n, useLanguageStore } from '@/store/useLanguageStore'
+import { useWatchlist } from '@/store/useWatchlist'
 import type { News } from '@/types/api'
 import {
   ArrowUpRight,
@@ -25,6 +26,29 @@ import {
 } from '@/components/news/news-utils'
 
 type Direction = 'up' | 'down' | 'flat'
+
+function SessionClock({ zh }: { zh: boolean }) {
+  const [now, setNow] = useState(Date.now)
+  useEffect(() => {
+    const interval = window.setInterval(() => setNow(Date.now()), 30_000)
+    return () => window.clearInterval(interval)
+  }, [])
+  const exchange = new Date(now + 8 * 3600_000)
+  const day = exchange.getUTCDay()
+  const minute = exchange.getUTCHours() * 60 + exchange.getUTCMinutes()
+  const regularHours = day >= 1 && day <= 5 &&
+    ((minute >= 570 && minute < 690) || (minute >= 780 && minute < 900))
+  const date = new Intl.DateTimeFormat(zh ? 'zh-CN' : 'en-US', {
+    timeZone: 'Asia/Shanghai', month: 'short', day: 'numeric',
+  }).format(now)
+  return (
+    <span title={zh ? '按北京时间计算，不含节假日及临时休市调整' : 'Shanghai time, not adjusted for holidays or unscheduled closures'}>
+      {date}　{regularHours
+        ? (zh ? '常规交易时段内' : 'Within regular hours')
+        : (zh ? '常规交易时段外' : 'Outside regular hours')}
+    </span>
+  )
+}
 
 function QuoteSparkline({
   points,
@@ -100,6 +124,7 @@ export default function Dashboard() {
   const { lang } = useLanguageStore()
   const navigate = useNavigate()
   const zh = lang === 'zh'
+  const watched = useWatchlist(s => s.stocks)
 
   const [selectedSource, setSelectedSource] = useState<string>('all')
   const [selectedNewsId, setSelectedNewsId] = useState<number | null>(null)
@@ -124,6 +149,7 @@ export default function Dashboard() {
     error,
     refetch,
     isFetching,
+    dataUpdatedAt,
   } = useQuery<News[]>({
     queryKey: ['news', 'dashboard', selectedSource],
     queryFn: () =>
@@ -169,12 +195,7 @@ export default function Dashboard() {
 
   const { data: leadKline } = useQuery({
     queryKey: ['kline', 'dashboard-lead', leadCode],
-    queryFn: () =>
-      stockApi.getKLineData(leadCode!, {
-        period: 'daily',
-        limit: 30,
-        adjust: 'qfq',
-      }),
+    queryFn: () => stockApi.getKLineData(leadCode!, 'daily', 30, 'qfq'),
     enabled: Boolean(leadCode),
     staleTime: 5 * 60 * 1000,
     retry: 1,
@@ -193,10 +214,12 @@ export default function Dashboard() {
         ? Number(latest.change_percent)
         : prev && prev.close
           ? ((latest.close - prev.close) / prev.close) * 100
-          : 0
+          : null
+    if (pct == null || !Number.isFinite(pct)) return null
     const dir: Direction = pct > 0.01 ? 'up' : pct < -0.01 ? 'down' : 'flat'
     return {
       close: latest.close,
+      date: latest.date,
       pct,
       direction: dir,
       points: closes,
@@ -247,18 +270,6 @@ export default function Dashboard() {
     if (!newsList) return []
     return newsList.filter((item) => item.id !== leadItem?.id).slice(0, 14)
   }, [newsList, leadItem])
-
-  const todayLabel = useMemo(() => {
-    const now = new Date()
-    if (zh) {
-      return `${now.getFullYear()}年${now.getMonth() + 1}月${now.getDate()}日`
-    }
-    return now.toLocaleDateString('en-US', {
-      month: 'short',
-      day: 'numeric',
-      year: 'numeric',
-    })
-  }, [zh])
 
   const handleQuickJump = (e: React.FormEvent) => {
     e.preventDefault()
@@ -311,22 +322,23 @@ export default function Dashboard() {
   }
 
   return (
-    <div className="mx-auto max-w-[1360px] px-6 py-6 sm:px-8">
+    <div className="fh-brief mx-auto max-w-[1360px] px-5 py-7 sm:px-10">
       {/* Compact Header & Real Status Summary */}
       <div className="mb-8 flex flex-wrap items-center justify-between gap-4">
         <div>
           <div className="flex flex-wrap items-baseline gap-3">
-            <h1 className="font-editorial text-xl font-semibold text-[var(--fh-text)]">
-              {zh ? '今日市场情报' : 'Market Briefing'}
+            <h1 className="font-editorial text-2xl font-semibold text-[var(--fh-text)]">
+              {zh ? '市场概览' : 'Market briefing'}
             </h1>
             <span className="font-mono-num text-xs text-[var(--fh-text-secondary)]">
-              {todayLabel}
+              <SessionClock zh={zh} />
+              {dataUpdatedAt > 0 && `　${zh ? '同步于' : 'Synced'} ${new Date(dataUpdatedAt).toLocaleTimeString()}`}
             </span>
           </div>
           {!isLoading && feedStats.total > 0 && (
             <div className="mt-1 flex flex-wrap items-center gap-3 text-xs text-[var(--fh-text-secondary)]">
               <span>
-                {zh ? '当前收录' : 'Loaded'}{' '}
+                {zh ? '当前来源最近' : 'Latest'}{' '}
                 <strong className="font-mono-num font-semibold text-[var(--fh-text)]">
                   {feedStats.total}
                 </strong>{' '}
@@ -386,15 +398,24 @@ export default function Dashboard() {
         </div>
       </div>
 
-      {/* Main Content */}
-      {isLoading ? (
-        <div className="fh-panel flex h-72 flex-col items-center justify-center gap-2.5">
-          <RefreshCw className="h-4 w-4 animate-spin text-[var(--fh-text-secondary)]" />
-          <p className="text-xs text-[var(--fh-text-secondary)]">
-            {zh ? '正在加载实时财经快讯...' : 'Loading live financial wire...'}
-          </p>
+      {isError && newsList && (
+        <p className="mb-4 text-sm text-[var(--fh-danger)]" role="status">{zh ? '刷新失败，正在显示上次同步的快讯。' : 'Refresh failed. Showing the last synced news.'}</p>
+      )}
+      {watched.length > 0 && (
+        <div className="mb-6 flex flex-wrap items-center gap-3 border-b border-[var(--fh-border)] pb-4 text-sm">
+          <Link to="/stock" className="text-[var(--fh-text-secondary)]">{zh ? '我的自选' : 'My watchlist'}</Link>
+          {watched.map(s => <Link key={s.full_code} to={`/stock/${s.full_code}`} className="font-medium text-[var(--fh-accent)]">{s.name}</Link>)}
         </div>
-      ) : isError ? (
+      )}
+      {isLoading ? (
+        <div className="space-y-6" role="status">
+          <p className="text-xs text-[var(--fh-text-secondary)]">
+            {zh ? '正在同步最新报道…' : 'Syncing the latest articles…'}
+          </p>
+          <div className="h-10 w-3/4 animate-pulse rounded bg-[var(--fh-surface-muted)]" />
+          {[90, 80, 60, 75, 55].map(w => <div key={w} style={{ width: `${w}%` }} className="h-4 animate-pulse rounded bg-[var(--fh-surface-muted)]" />)}
+        </div>
+      ) : isError && !newsList ? (
         <div className="fh-panel flex flex-col items-center justify-center px-6 py-16 text-center">
           <FileText className="mb-3 h-7 w-7 text-[var(--fh-text-secondary)]/50" />
           <p className="text-sm font-medium text-[var(--fh-text)]">
@@ -411,9 +432,9 @@ export default function Dashboard() {
           </Button>
         </div>
       ) : (
-        <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+        <div className="fh-brief-grid">
           {/* Left 8 Columns: Lead Story + Wire */}
-          <div className="space-y-5 lg:col-span-8">
+          <div className="min-w-0 space-y-6">
             {/* Lead Story */}
             {leadItem && (
               <article
@@ -421,7 +442,7 @@ export default function Dashboard() {
                   setSelectedNewsId(leadItem.id)
                   setDrawerOpen(true)
                 }}
-                className="fh-panel group cursor-pointer p-5 transition-colors hover:border-[var(--fh-border-strong)] sm:p-6"
+                className="fh-lead group cursor-pointer border-b-2 border-[var(--fh-text)] pb-6"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--fh-text-secondary)]">
                   <div className="flex items-center gap-2">
@@ -436,13 +457,16 @@ export default function Dashboard() {
                   {renderSentimentPill(leadItem.sentiment_score)}
                 </div>
 
-                <h2 className="font-editorial mt-2.5 text-lg font-semibold leading-snug text-[var(--fh-text)] transition-colors group-hover:text-[var(--fh-accent)] sm:text-xl">
-                  {leadItem.title}
+                <h2 className="mt-4 transition-colors group-hover:text-[var(--fh-accent)]">
+                  <button className="text-left" type="button">{leadItem.title}</button>
                 </h2>
 
-                <p className="mt-2 line-clamp-2 text-[13.5px] leading-relaxed text-[var(--fh-text-secondary)]">
+                <p className="mt-3 line-clamp-3 text-[15px] leading-7 text-[var(--fh-text-secondary)]">
                   {cleanNewsSnippet(leadItem.content)}
                 </p>
+                <span className="mt-4 inline-flex items-center gap-1 text-sm font-medium text-[var(--fh-accent)]">
+                  {zh ? '研读原文与分析' : 'Read story and analysis'} <ArrowUpRight size={16} />
+                </span>
 
                 {/* Live 30D Quote Strip (when real quote exists) */}
                 {leadCode && leadQuote ? (
@@ -461,7 +485,7 @@ export default function Dashboard() {
                           <ArrowUpRight className="h-3 w-3" />
                         </button>
                         <span className="text-[11px] text-[var(--fh-text-secondary)]">
-                          {zh ? '近30日走势' : '30D Trend'}
+                          {leadQuote.date} · {zh ? '前复权' : 'Adjusted'}
                         </span>
                       </div>
 
@@ -526,12 +550,12 @@ export default function Dashboard() {
             )}
 
             {/* Live Financial Wire */}
-            <section className="fh-panel overflow-hidden">
-              <div className="border-b border-[var(--fh-border)] px-5 py-3.5">
+            <section className="overflow-hidden">
+              <div className="border-b border-[var(--fh-border)] pb-3.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
-                    <h2 className="text-sm font-semibold text-[var(--fh-text)]">
-                      {zh ? '最新电报' : 'Latest Wire'}
+                    <h2 className="text-lg font-semibold text-[var(--fh-text)]">
+                      {zh ? '最新快讯' : 'Latest news'}
                     </h2>
                     <span className="font-mono-num text-xs text-[var(--fh-text-secondary)]">
                       ({wireItems.length})
@@ -585,7 +609,7 @@ export default function Dashboard() {
                           setSelectedNewsId(news.id)
                           setDrawerOpen(true)
                         }}
-                        className="group flex cursor-pointer items-start gap-3.5 px-5 py-3 transition-colors hover:bg-[var(--fh-surface-hover)]"
+                        className="group flex cursor-pointer items-start gap-3 py-4 transition-colors hover:bg-[var(--fh-surface-hover)]"
                       >
                         <span className="font-mono-num w-11 shrink-0 pt-0.5 text-xs text-[var(--fh-text-secondary)]">
                           {formatClockTime(news.publish_time || news.created_at)}
@@ -598,8 +622,8 @@ export default function Dashboard() {
 
                         <div className="min-w-0 flex-1">
                           <div className="flex items-start justify-between gap-2">
-                            <h3 className="line-clamp-1 text-[13.5px] font-medium text-[var(--fh-text)] transition-colors group-hover:text-[var(--fh-accent)]">
-                              {news.title}
+                            <h3 className="line-clamp-2 text-[15px] font-medium text-[var(--fh-text)] transition-colors group-hover:text-[var(--fh-accent)]">
+                              <button className="text-left">{news.title}</button>
                             </h3>
                             {renderSentimentPill(news.sentiment_score)}
                           </div>
@@ -635,7 +659,7 @@ export default function Dashboard() {
           </div>
 
           {/* Right 4 Columns: Utility Search + Mentions + Core Benchmarks */}
-          <div className="space-y-5 lg:col-span-4">
+          <div className="fh-market-notes min-w-0 space-y-5">
             {/* Quick Equity Lookup */}
             <section className="fh-panel p-4">
               <h3 className="text-xs font-semibold text-[var(--fh-text)]">

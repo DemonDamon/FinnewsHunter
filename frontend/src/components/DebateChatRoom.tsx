@@ -1,18 +1,17 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react'
 import { 
-  Send, User, TrendingUp, TrendingDown, Briefcase, 
-  Loader2, Bot, History, Trash2, Search, ChevronDown,
-  CheckCircle2, Clock, ListChecks, PlayCircle, XCircle, Plus, ArrowUp
+  User, TrendingUp, TrendingDown, Briefcase,
+  Loader2, Bot, History, Trash2, ChevronDown,
+  CheckCircle2, Clock, ListChecks, Plus, ArrowUp
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { confirmAction } from '@/components/ui/confirmAction'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { cn } from '@/lib/utils'
 import MentionInput, { MentionTarget } from './MentionInput'
 import type { DebateSession } from '@/store/useDebateStore'
-import { agentApi, SSEDebateEvent } from '@/lib/api-client'
-import { toast } from 'sonner'
-import { useGlobalI18n, useLanguageStore } from '@/store/useLanguageStore'
+import { useGlobalI18n } from '@/store/useLanguageStore'
 
 // 消息角色类型
 export type ChatRole = 'user' | 'bull' | 'bear' | 'manager' | 'system' | 'data_collector' | 'search'
@@ -528,8 +527,8 @@ const DebateChatRoom: React.FC<DebateChatRoomProps> = ({
                     <span className="text-xs font-medium text-gray-500">{t.debateHistory.history} {t.stockDetail.session}</span>
                     {onClearHistory && (
                       <button 
-                        onClick={() => {
-                          if (confirm(t.agents.confirmClearLogs)) {
+                        onClick={async () => {
+                          if (await confirmAction(t.stockDetail.clearAllHistoryConfirm, 'clear')) {
                             onClearHistory()
                             setShowHistoryDropdown(false)
                           }

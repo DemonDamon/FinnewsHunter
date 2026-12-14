@@ -1,15 +1,14 @@
-import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
 import {
-  Bot,
   X,
   Plus,
   ArrowUp,
   Loader2,
   CheckCircle2,
   XCircle,
-  Swords,
+  ArrowUpRight,
   History,
   Trash2,
   Square,
@@ -26,9 +25,17 @@ import { cn } from '@/lib/utils'
 import { llmApi } from '@/lib/api-client'
 import { useAppearanceMode, useThemePreference, applyThemePreference, type ThemePreference } from '@/theme/appearance'
 import { useLanguageStore } from '@/store/useLanguageStore'
+import { BrandMark, ResearchPanel } from '@/layout/ResearchPanel'
+import { useResearchDesk } from '@/store/useResearchDesk'
 import { ToolCallCard, ToolTrace, toolLabelZh, type ToolCallView } from '@/components/meta-agent/ToolCallCard'
+import { normalizeFollowupCode, type FollowupAction } from '@/components/meta-agent/followups'
+import { ResearchExtras } from '@/components/meta-agent/ResearchExtras'
+import {
+  appendSelection, readFollowups, researchQuestions, shouldSubmit, type NewsEvidence,
+} from '@/components/meta-agent/research'
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000/api/v1'
+const MAX_MESSAGE_LENGTH = 4000
 
 type AgentAction =
   | { type: 'set_theme'; mode: ThemePreference }
@@ -61,6 +68,7 @@ interface UiMessage {
   durationMs?: number
   actionResults?: ActionResult[]
   toolCalls?: ToolCallView[]
+  followups?: FollowupAction[]
   pendingConfirm?: PendingConfirmCall[]
   pendingActions?: AgentAction[]
   segments?: MessageSegment[]
@@ -116,6 +124,14 @@ function plainText(m: UiMessage): string {
   return texts.length > 0 ? texts.join('\n') : m.content
 }
 
+function isToolCall(raw: unknown): raw is ToolCallView {
+  if (!raw || typeof raw !== 'object') return false
+  const call = raw as Record<string, unknown>
+  return typeof call.id === 'string' && typeof call.name === 'string'
+    && (call.status === 'running' || call.status === 'done' || call.status === 'error')
+    && (call.summary === undefined || typeof call.summary === 'string')
+}
+
 function sanitizeSegments(raw: unknown): MessageSegment[] | undefined {
   if (!Array.isArray(raw)) return undefined
   for (const item of raw) {
@@ -124,10 +140,7 @@ function sanitizeSegments(raw: unknown): MessageSegment[] | undefined {
     if (seg.kind === 'text') {
       if (typeof seg.text !== 'string') return undefined
     } else if (seg.kind === 'tool') {
-      const call = seg.call
-      if (!call || typeof call !== 'object') return undefined
-      const callRec = call as Record<string, unknown>
-      if (typeof callRec.id !== 'string' || typeof callRec.name !== 'string') return undefined
+      if (!isToolCall(seg.call)) return undefined
     } else {
       return undefined
     }
@@ -204,6 +217,8 @@ function restoreMessages(raw: unknown): UiMessage[] {
       content: record.content,
       streaming: false,
       segments,
+      toolCalls: Array.isArray(record.toolCalls) ? record.toolCalls.filter(isToolCall) : undefined,
+      followups: record.followups === undefined ? undefined : readFollowups(record.followups),
       feedback,
       createdAt: Number.isNaN(createdAt.getTime()) ? new Date() : createdAt,
     })
@@ -330,7 +345,7 @@ interface SettingsSummary {
 
 function AssistantTextBubble({ text, cursor }: { text: string; cursor?: boolean }) {
   return (
-    <div className="max-w-full rounded-[20px] border border-[var(--fh-border)] bg-[var(--fh-surface-muted)] px-4 py-3 text-sm leading-relaxed text-[var(--fh-text)]">
+    <div className="w-full min-w-0 text-sm leading-relaxed text-[var(--fh-text)]">
       <div className="fh-markdown max-w-none">
         <ReactMarkdown remarkPlugins={[remarkGfm]}>{text}</ReactMarkdown>
         {cursor ? (
@@ -344,8 +359,9 @@ function AssistantTextBubble({ text, cursor }: { text: string; cursor?: boolean 
 function AssistantSegments({ message, zh }: { message: UiMessage; zh: boolean }) {
   const segs = messageSegments(message)
   if (segs.length === 0) {
+    if (!message.streaming) return null
     return (
-      <div className="max-w-full rounded-[20px] border border-[var(--fh-border)] bg-[var(--fh-surface-muted)] px-4 py-3 text-sm leading-relaxed text-[var(--fh-text)]">
+      <div className="py-1 text-sm leading-relaxed text-[var(--fh-text)]">
         <div className="flex items-center gap-2 text-[var(--fh-text-secondary)]">
           <Loader2 className="h-4 w-4 animate-spin" />
           <span className="text-sm">{zh ? '思考中…' : 'Thinking…'}</span>
@@ -360,7 +376,10 @@ function AssistantSegments({ message, zh }: { message: UiMessage; zh: boolean })
     const texts = segs.filter((seg): seg is Extract<MessageSegment, { kind: 'text' }> => seg.kind === 'text')
     return (
       <div className="flex w-full max-w-full flex-col items-start gap-1.5">
-        <ToolTrace calls={toolCalls} durationMs={message.durationMs} zh={zh} />
+        <div className="flex w-full items-baseline gap-1">
+          <span className="shrink-0 text-xs text-[var(--fh-text-secondary)]">{zh ? '工具记录' : 'Tools'}</span>
+          <ToolTrace calls={toolCalls} durationMs={message.durationMs} zh={zh} />
+        </div>
         {texts.map((seg, segIdx) => (
           <AssistantTextBubble key={`text-${segIdx}`} text={seg.text} />
         ))}
@@ -386,13 +405,13 @@ function AssistantSegments({ message, zh }: { message: UiMessage; zh: boolean })
 }
 
 function pageLabel(pathname: string, zh: boolean): string {
-  if (pathname === '/') return zh ? '今日市场情报' : 'Market Brief'
+  if (pathname === '/') return zh ? '市场概览' : 'Overview'
   if (pathname.startsWith('/news')) return zh ? '新闻流' : 'News'
   if (pathname.startsWith('/stock/')) return zh ? '个股分析' : 'Stock Analysis'
   if (pathname.startsWith('/stock')) return zh ? '个股搜索' : 'Stock Search'
   if (pathname.startsWith('/agents')) return zh ? '智能体监控' : 'Agent Monitor'
-  if (pathname.startsWith('/tasks')) return zh ? '任务管理' : 'Tasks'
-  if (pathname.startsWith('/alpha-mining')) return 'Alpha Mining'
+  if (pathname.startsWith('/tasks')) return zh ? '采集任务' : 'Tasks'
+  if (pathname.startsWith('/alpha-mining')) return zh ? '因子研究' : 'Factors'
   if (pathname.startsWith('/settings')) return zh ? '设置' : 'Settings'
   return pathname
 }
@@ -404,9 +423,9 @@ export default function GlobalAgentDrawer() {
   const { lang } = useLanguageStore()
   const zh = lang === 'zh'
   const appearanceMode = useAppearanceMode()
-  const [themePref, setThemePref] = useThemePreference()
+  const [themePref] = useThemePreference()
 
-  const [open, setOpen] = useState(false)
+  const { assistantOpen: open, setAssistantOpen: setOpen } = useResearchDesk()
   const [store, setStore] = useState<DrawerStoreV2>(() => loadDrawerStore(zh ? '新对话' : 'New session'))
   const [input, setInput] = useState('')
   const [sending, setSending] = useState(false)
@@ -416,6 +435,7 @@ export default function GlobalAgentDrawer() {
   const [feedbackEditorMsgId, setFeedbackEditorMsgId] = useState<string | null>(null)
   const [feedbackDraft, setFeedbackDraft] = useState('')
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null)
+  const [newsId, setNewsId] = useState<number | null>(null)
 
   const storeRef = useRef<DrawerStoreV2>(store)
   const messagesRef = useRef<UiMessage[]>([])
@@ -424,10 +444,71 @@ export default function GlobalAgentDrawer() {
   const stoppedByUserRef = useRef(false)
   const sendNowRef = useRef<((text: string, opts?: SendOptions) => Promise<void>) | null>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
+  const inputRef = useRef<HTMLTextAreaElement>(null)
+  const focusSelection = useRef(false)
 
   const currentSession = store.sessions.find(s => s.id === store.currentId) ?? store.sessions[0]!
   const messages = currentSession.messages
   const queued = currentSession.queued
+  const stockCode = normalizeFollowupCode(location.pathname.match(/^\/stock\/([^/]+)\/?$/)?.[1] ?? '')
+  const tooLong = input.trim().length > MAX_MESSAGE_LENGTH
+  const queueFull = sending && queued.length >= 10
+
+  useEffect(() => {
+    const onAsk = (event: Event) => {
+      const text: unknown = (event as CustomEvent<unknown>).detail
+      if (typeof text !== 'string' || !text.trim()) return
+      focusSelection.current = true
+      setShowHistory(false)
+      setOpen(true)
+      setInput(prev => appendSelection(prev, text))
+    }
+    window.addEventListener('fh:ask', onAsk)
+    return () => window.removeEventListener('fh:ask', onAsk)
+  }, [setOpen])
+
+  useLayoutEffect(() => {
+    const field = inputRef.current
+    if (!open || !field) return
+    field.style.height = 'auto'
+    field.style.height = `${field.scrollHeight}px`
+    if (focusSelection.current) {
+      focusSelection.current = false
+      field.focus()
+      field.setSelectionRange(field.value.length, field.value.length)
+      field.scrollTop = field.scrollHeight
+    }
+  }, [open, input])
+
+  const revealTarget = () => {
+    if (scrollRef.current?.closest('dialog')?.dataset.docked !== 'true') setOpen(false)
+  }
+
+  const openStockChart = (code: string) => {
+    revealTarget()
+    if (stockCode === code && location.hash === '#kline') {
+      document.getElementById('kline')?.scrollIntoView({ block: 'start' })
+    } else {
+      navigate(`/stock/${code}#kline`)
+    }
+  }
+
+  const openEvidence = (source: NewsEvidence) => {
+    revealTarget()
+    if ('newsId' in source) {
+      setNewsId(source.newsId)
+      if (location.pathname !== '/news') navigate('/news')
+    } else {
+      navigate(`/news?q=${encodeURIComponent(source.query)}`)
+    }
+  }
+
+  // NewsListPage subscribes to news-select on mount, after navigation.
+  useEffect(() => {
+    if (newsId === null || location.pathname !== '/news') return
+    window.dispatchEvent(new CustomEvent('news-select', { detail: newsId }))
+    setNewsId(null)
+  }, [newsId, location.pathname])
 
   const setMessages = useCallback<Dispatch<SetStateAction<UiMessage[]>>>(action => {
     const targetId = storeRef.current.currentId
@@ -470,8 +551,8 @@ export default function GlobalAgentDrawer() {
 
   useEffect(() => {
     const el = scrollRef.current
-    if (el) el.scrollTop = el.scrollHeight
-  }, [messages])
+    if (el && messages.length) el.scrollTop = el.scrollHeight
+  }, [messages, open])
 
   const refreshSettingsSummary = useCallback(async () => {
     try {
@@ -493,14 +574,6 @@ export default function GlobalAgentDrawer() {
   useEffect(() => {
     if (open) void refreshSettingsSummary()
   }, [open, refreshSettingsSummary])
-
-  // 停靠推挤：展开时广播宽度，MainLayout 外层据此收缩让位（移动端由 CSS 强制回退覆盖）
-  useEffect(() => {
-    document.documentElement.style.setProperty('--fh-global-agent-w', open ? '540px' : '0px')
-    return () => {
-      document.documentElement.style.setProperty('--fh-global-agent-w', '0px')
-    }
-  }, [open])
 
   const buildContext = useCallback(async () => {
     const stockMatch = location.pathname.match(/^\/stock\/(.+)$/)
@@ -634,6 +707,9 @@ export default function GlobalAgentDrawer() {
             )
           } else if (eventType === 'actions' && Array.isArray(data?.actions)) {
             pendingActions = data.actions as AgentAction[]
+          } else if (eventType === 'followups') {
+            const followups = readFollowups(data?.actions)
+            setMessages(prev => prev.map(m => m.id === asstId ? { ...m, followups } : m))
           } else if (eventType === 'tool_call' && typeof data?.id === 'string' && typeof data?.name === 'string') {
             const call: ToolCallView = {
               id: data.id,
@@ -713,7 +789,7 @@ export default function GlobalAgentDrawer() {
           const { done, value } = await reader.read()
           if (done) break
           buffer += decoder.decode(value, { stream: true })
-          const lines = buffer.split('\n')
+          const lines = buffer.split(/\r?\n/)
           buffer = lines.pop() || ''
           for (const line of lines) {
             if (line.startsWith('event: ')) {
@@ -780,7 +856,7 @@ export default function GlobalAgentDrawer() {
         }
       }
     },
-    [buildContext, executeAction, zh],
+    [buildContext, executeAction, setMessages, zh],
   )
 
   useEffect(() => {
@@ -806,7 +882,7 @@ export default function GlobalAgentDrawer() {
               : s,
           ),
         }))
-        setInput('')
+        setInput(prev => (prev.trim() === text ? '' : prev))
         return
       }
       const runNow = sendNowRef.current ?? sendNow
@@ -922,6 +998,7 @@ export default function GlobalAgentDrawer() {
     abortCurrentStream()
     const session = makeEmptySession(zh ? '新对话' : 'New session')
     setStore(prev => ({ version: 2, currentId: session.id, sessions: [session, ...prev.sessions] }))
+    setShowHistory(false)
     setInput('')
     setFeedbackEditorMsgId(null)
     setFeedbackDraft('')
@@ -956,14 +1033,8 @@ export default function GlobalAgentDrawer() {
     }))
   }, [])
 
-  const suggestions = zh
-    ? ['贵州茅台最近有多少条新闻？', '查一下 SH600519 的个股概览', '打开贵州茅台的个股分析', '把界面切换到深色主题']
-    : [
-        'How many recent news items does Kweichow Moutai have?',
-        'Show the overview for SH600519',
-        'Open Kweichow Moutai analysis',
-        'Switch to dark theme',
-      ]
+  const suggestions = researchQuestions(location.pathname, stockCode, zh)
+  const contextLabel = stockCode ?? pageLabel(location.pathname, zh)
 
   const timeLabel = (d: Date) =>
     d.toLocaleTimeString(zh ? 'zh-CN' : 'en-US', { hour: '2-digit', minute: '2-digit' })
@@ -979,46 +1050,20 @@ export default function GlobalAgentDrawer() {
     )
 
   return (
-    <>
-      {/* 全局智能体浮钮：个股页叠在辩论浮钮上方，避免双钮重叠 */}
-      {!open && (
-        <button
-          type="button"
-          onClick={() => setOpen(true)}
-          aria-label={zh ? '打开全局助手' : 'Open global assistant'}
-          aria-expanded={open}
-          className={cn(
-            'fh-global-fab fixed right-6 z-[60] flex h-14 w-14 items-center justify-center rounded-full bg-[var(--fh-ink-panel)] text-[var(--fh-ink-panel-text)] shadow-xl transition-all hover:scale-105 focus:outline-none',
-            'bottom-6',
-          )}
-        >
-          <Bot className="h-6 w-6" />
-          {sending && (
-            <span className="absolute right-0.5 top-0.5 h-3.5 w-3.5 animate-pulse rounded-full bg-[var(--fh-accent)] ring-2 ring-[var(--fh-surface)]" />
-          )}
-        </button>
-      )}
-
-      <aside
-        className={cn(
-          'fixed bottom-2 right-2 top-2 z-50 w-[520px] max-w-[92vw] transition-transform duration-300 ease-out',
-          open ? 'translate-x-0' : 'pointer-events-none translate-x-[calc(100%_+_40px)]',
-        )}
-        aria-label={zh ? '全局助手' : 'Global assistant'}
-        aria-hidden={!open}
-      >
-        <div className="flex h-full flex-col overflow-hidden rounded-2xl border border-[var(--fh-border)] bg-[var(--fh-surface)] shadow-[0_8px_32px_-12px_rgba(15,23,42,0.22)]">
+      <ResearchPanel open={open} onClose={() => setOpen(false)} title={zh ? '研究助手' : 'Research assistant'}>
+        <div className="flex h-full flex-col overflow-hidden rounded-2xl">
           {/* 头部 */}
-          <div className="flex items-center justify-between gap-2 border-b border-[var(--fh-border)] px-3 py-1.5">
-            <div className="flex min-w-0 flex-col">
-              <div className="flex min-w-0 items-center gap-1.5">
-                <Bot className="h-4 w-4 shrink-0 text-[var(--fh-text-secondary)]" />
-                <span className="truncate text-[13px] font-medium text-[var(--fh-text)]">
-                  {currentSession.title}
-                </span>
-              </div>
-              <span className="truncate pl-[22px] text-[11px] text-[var(--fh-text-secondary)]">
-                {`#${currentSession.id.slice(0, 8)} · ${messages.length} ${zh ? '条消息' : 'messages'}`}
+          <div className="flex shrink-0 items-center justify-between gap-2 px-4 py-2">
+            <div className="flex min-w-0 flex-1 items-center gap-2">
+              <BrandMark className="w-7" />
+              <span className="truncate text-sm font-semibold" title={currentSession.title}>
+                {zh ? '研究助手' : 'Research assistant'}
+              </span>
+              <span
+                className="ml-auto truncate text-[11px] text-[var(--fh-text-secondary)]"
+                title={[settingsSummary?.default_provider, settingsSummary?.default_model].filter(Boolean).join(' · ')}
+              >
+                {contextLabel}
               </span>
             </div>
             <div className="flex shrink-0 items-center gap-0.5">
@@ -1045,7 +1090,7 @@ export default function GlobalAgentDrawer() {
               <button
                 type="button"
                 onClick={() => setOpen(false)}
-                aria-label={zh ? '收起全局助手' : 'Collapse'}
+                aria-label={zh ? '收起研究助手' : 'Collapse'}
                 className="inline-flex h-7 w-7 items-center justify-center rounded-md text-[var(--fh-text-secondary)] transition-colors hover:bg-[var(--fh-surface-hover)] hover:text-[var(--fh-text)] focus:outline-none"
               >
                 <X className="h-4 w-4" />
@@ -1055,30 +1100,24 @@ export default function GlobalAgentDrawer() {
 
           {/* 消息滚动区 */}
           <div className="relative min-h-0 flex-1">
-          <div ref={scrollRef} className="h-full space-y-4 overflow-y-auto px-4 py-4">
+          <div ref={scrollRef} className="h-full space-y-4 overflow-y-auto px-4 py-2">
             {messages.length === 0 ? (
-              <div className="flex flex-col items-center justify-center px-4 py-14 text-center">
-                <Bot className="h-12 w-12 opacity-40" />
-                <p className="mt-4 text-lg font-medium text-[var(--fh-text)]">
-                  {zh ? '你好，我是全局助手' : 'Hi, I am the Meta Agent'}
+              <div className="mx-auto flex min-h-full max-w-md flex-col justify-center py-5">
+                <p className="text-base font-semibold tracking-tight">
+                  {stockCode
+                    ? (zh ? `一起研读 ${stockCode}` : `Research ${stockCode}`)
+                    : (zh ? '想从哪里开始？' : 'What would you like to explore?')}
                 </p>
-                <p className="mx-auto mt-2 max-w-sm text-sm text-[var(--fh-text-secondary)]">
-                  {zh
-                    ? '我能感知你所在的页面，还能直接查个股新闻数量与行情、搜新闻、看情感趋势，并帮你改设置/切主题/跳页面。'
-                    : 'I can see your current page, check stock news counts and quotes, search news, view sentiment trends, and change settings, themes or pages for you.'}
-                </p>
-                <div className="mt-6 flex flex-wrap justify-center gap-2">
+                <div className="mt-4 space-y-2">
                   {suggestions.map(text => (
                     <button
                       key={text}
                       type="button"
-                      onClick={() => {
-                        setShowHistory(false)
-                        void send(text)
-                      }}
-                      className="rounded-full border border-[var(--fh-border)] bg-[var(--fh-surface)] px-4 py-2 text-sm text-[var(--fh-text)] transition-colors hover:border-[var(--fh-accent)] hover:text-[var(--fh-accent)]"
+                      onClick={() => void send(text)}
+                      className="flex w-full items-center justify-between gap-3 rounded-lg bg-[var(--fh-accent-soft)] px-3 py-2.5 text-left text-[13px] leading-relaxed transition-colors hover:text-[var(--fh-accent)]"
                     >
                       {text}
+                      <ArrowUpRight size={15} className="shrink-0 text-[var(--fh-accent)]" />
                     </button>
                   ))}
                 </div>
@@ -1086,27 +1125,13 @@ export default function GlobalAgentDrawer() {
             ) : (
               messages.map((message, msgIdx) =>
                 message.role === 'user' ? (
-                  <div key={message.id} className="flex flex-row-reverse gap-2">
-                    <div className="flex max-w-[75%] flex-col items-end">
-                      <div className="mb-1 flex items-center gap-2 text-xs">
-                        <span className="text-[var(--fh-text-secondary)] opacity-70">{timeLabel(message.createdAt)}</span>
-                        <span className="font-medium text-[var(--fh-text-secondary)]">{zh ? '我' : 'Me'}</span>
-                      </div>
-                      <div className="rounded-[20px] border border-[var(--fh-border)] bg-[var(--fh-surface-muted)] px-4 py-2.5 text-sm leading-relaxed text-[var(--fh-text)]">
-                        {message.content}
-                      </div>
-                    </div>
+                  <div key={message.id} title={timeLabel(message.createdAt)}
+                    className="whitespace-pre-wrap rounded-lg bg-[var(--fh-accent-soft)] px-3 py-2.5 text-[13px] leading-relaxed [overflow-wrap:anywhere]">
+                    {message.content}
                   </div>
                 ) : (
-                  <div key={message.id} className="flex gap-2">
-                    <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--fh-ink-panel)] text-[var(--fh-ink-panel-text)] shadow-sm">
-                      <Bot className="h-4 w-4" />
-                    </div>
+                  <div key={message.id}>
                     <div className="flex min-w-0 flex-col items-start">
-                      <div className="mb-1 flex items-center gap-2 text-xs">
-                        <span className="font-medium text-[var(--fh-text-secondary)]">{zh ? '全局助手' : 'Meta Agent'}</span>
-                        <span className="text-[var(--fh-text-secondary)] opacity-70">{timeLabel(message.createdAt)}</span>
-                      </div>
                       <AssistantSegments message={message} zh={zh} />
                       {message.pendingConfirm && message.pendingConfirm.length > 0 && (
                         <div className="mt-1.5 w-full max-w-[340px] rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-2 text-[11px] text-amber-900">
@@ -1122,7 +1147,7 @@ export default function GlobalAgentDrawer() {
                           <div className="mt-2 flex gap-1.5">
                             <button
                               type="button"
-                              disabled={message.streaming}
+                              disabled={sending || message.streaming}
                               onClick={() => {
                                 const pending = message.pendingConfirm ?? []
                                 const pendingUiActions = message.pendingActions
@@ -1151,7 +1176,7 @@ export default function GlobalAgentDrawer() {
                             </button>
                             <button
                               type="button"
-                              disabled={message.streaming}
+                              disabled={sending || message.streaming}
                               onClick={() => {
                                 setMessages(prev =>
                                   prev.map(m =>
@@ -1187,6 +1212,20 @@ export default function GlobalAgentDrawer() {
                           ))}
                         </div>
                       )}
+                      {open && !showHistory && !message.streaming && (
+                        <ResearchExtras
+                          calls={messageSegments(message).flatMap(seg => seg.kind === 'tool' ? [seg.call] : [])}
+                          followups={message.followups}
+                          createdAt={message.createdAt}
+                          latest={msgIdx === messages.length - 1}
+                          zh={zh}
+                          disabled={sending || !!message.pendingConfirm?.length}
+                          currentPath={location.pathname}
+                          onOpenStock={openStockChart}
+                          onEvidence={openEvidence}
+                          onPrompt={text => void send(text)}
+                        />
+                      )}
                       {message.durationMs != null &&
                         !message.streaming &&
                         !messageSegments(message).some(seg => seg.kind === 'tool') && (
@@ -1197,7 +1236,7 @@ export default function GlobalAgentDrawer() {
                       )}
                       {!message.streaming && (message.content || (message.segments && message.segments.length > 0)) && (
                         <>
-                          <div className="mt-1 flex items-center gap-1">
+                          <div className="mt-1 flex w-full items-center gap-1">
                             <button
                               type="button"
                               onClick={() => void handleCopyMessage(message)}
@@ -1226,6 +1265,7 @@ export default function GlobalAgentDrawer() {
                               </button>
                             )}
                             <span className="flex-1" />
+                            <span className="text-[11px] text-[var(--fh-text-secondary)]">{timeLabel(message.createdAt)}</span>
                             <button
                               type="button"
                               onClick={() => handleRate(message, 'up')}
@@ -1394,7 +1434,7 @@ export default function GlobalAgentDrawer() {
                           {session.title}
                         </div>
                         <div className="mt-0.5 truncate text-[11px] text-[var(--fh-text-secondary)]">
-                          {`${new Date(session.updatedAt).toLocaleString(zh ? 'zh-CN' : 'en-US')} · #${session.id.slice(0, 8)} · ${session.messages.length} ${zh ? '条消息' : 'messages'}`}
+                          {`${new Date(session.updatedAt).toLocaleString(zh ? 'zh-CN' : 'en-US')} · ${session.messages.length} ${zh ? '条消息' : 'messages'}`}
                         </div>
                       </div>
                       <button
@@ -1417,7 +1457,7 @@ export default function GlobalAgentDrawer() {
           </div>
 
           {queued.length > 0 && (
-            <div className="shrink-0 px-4 pt-2">
+            <div className="max-h-[20dvh] shrink-0 overflow-y-auto px-4 pt-2">
               <div className="mb-1 text-[11px] text-[var(--fh-text-secondary)]">
                 {zh ? '排队中' : 'Queued'}
               </div>
@@ -1443,46 +1483,39 @@ export default function GlobalAgentDrawer() {
             </div>
           )}
 
-          {/* 输入框（盒子式 composer） */}
+          {/* 输入区 */}
           <form
             onSubmit={e => {
               e.preventDefault()
+              if (!input.trim() || tooLong || queueFull) return
+              setShowHistory(false)
               void send(input)
             }}
-            className="shrink-0 px-4 pb-2 pt-3"
+            className="shrink-0 px-4 pb-4 pt-2"
           >
-            <div className="rounded-2xl border border-[var(--fh-border)] bg-[var(--fh-surface)] shadow-sm transition-colors focus-within:border-[var(--fh-accent)]">
-              <div className="px-3 pt-2.5">
-                <input
-                  type="text"
+            <div className="group rounded-xl border border-[var(--fh-border-strong)] px-3 py-2 transition-colors focus-within:border-[var(--fh-accent)]">
+              <div className="flex items-end gap-2">
+                <textarea
+                  ref={inputRef}
+                  rows={1}
+                  aria-label={zh ? '向研究助手提问' : 'Ask the research assistant'}
                   value={input}
                   onChange={e => setInput(e.target.value)}
+                  onKeyDown={event => {
+                    if (!shouldSubmit(event.nativeEvent)) return
+                    event.preventDefault()
+                    if (!event.repeat) event.currentTarget.form?.requestSubmit()
+                  }}
                   placeholder={
                     sending
-                      ? zh
-                        ? '输入内容将排队，当前回复完成后自动发送…'
-                        : 'Type to queue — sends automatically when this reply finishes…'
-                      : zh
-                        ? '问任何事，或让我查新闻/改设置/跳页面…'
-                        : 'Ask anything, or ask me to change settings / theme / page…'
+                      ? (zh ? '写下一个问题，回复后自动发送…' : 'Queue your next question…')
+                      : messages.length
+                        ? (zh ? '继续追问…' : 'Ask a follow-up…')
+                        : (zh ? `关于${contextLabel}，我想了解…` : `Ask about ${contextLabel}…`)
                   }
-                  className="w-full bg-transparent px-1 py-1 text-sm text-[var(--fh-text)] outline-none transition-opacity placeholder:text-[var(--fh-text-secondary)] disabled:opacity-50"
+                  className="my-1 block max-h-[25dvh] min-w-0 flex-1 resize-none bg-transparent text-sm leading-6 text-[var(--fh-text)] outline-none placeholder:text-[var(--fh-text-secondary)]"
                 />
-              </div>
-              <div className="flex items-center justify-between gap-2 px-3 pb-2 pt-0.5">
-                <span className="flex min-w-0 items-center gap-1 text-[11px] text-[var(--fh-text-secondary)]">
-                  <Swords className="h-3.5 w-3.5 shrink-0" />
-                  <span className="truncate">
-                    {sending
-                      ? zh
-                        ? 'Enter 排队 · 点方钮停止'
-                        : 'Enter to queue · Square to stop'
-                      : zh
-                        ? 'Enter 发送 · 全页面可用'
-                        : 'Enter to send · works on every page'}
-                  </span>
-                </span>
-                {sending ? (
+                {sending && (
                   <button
                     type="button"
                     onClick={() => {
@@ -1490,42 +1523,40 @@ export default function GlobalAgentDrawer() {
                       abortRef.current?.abort()
                     }}
                     aria-label={zh ? '停止生成' : 'Stop generating'}
-                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--fh-ink-panel)] text-[var(--fh-ink-panel-text)] transition-opacity hover:opacity-90"
+                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--fh-ink-panel)] text-[var(--fh-ink-panel-text)] transition-opacity hover:opacity-90"
                   >
                     <Square className="h-3.5 w-3.5" fill="currentColor" />
                   </button>
-                ) : (
+                )}
+                {(!sending || input.trim()) && (
                   <button
                     type="submit"
-                    disabled={!input.trim()}
-                    aria-label={zh ? '发送' : 'Send'}
-                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--fh-ink-panel)] text-[var(--fh-ink-panel-text)] transition-opacity hover:opacity-90 disabled:opacity-40"
+                    disabled={!input.trim() || tooLong || queueFull}
+                    aria-label={sending ? (zh ? '排队发送' : 'Queue') : (zh ? '发送' : 'Send')}
+                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--fh-accent)] text-[var(--fh-surface)] transition-opacity hover:opacity-90 disabled:opacity-50"
                   >
                     <ArrowUp className="h-4 w-4" />
                   </button>
                 )}
               </div>
+              <div
+                className={cn(
+                  'pt-1 text-[11px] text-[var(--fh-text-secondary)]',
+                  !sending && !input && 'hidden group-focus-within:block',
+                )}
+                aria-live="polite"
+              >
+                {tooLong
+                  ? (zh ? `请缩短到 ${MAX_MESSAGE_LENGTH} 字以内` : `Limit: ${MAX_MESSAGE_LENGTH} characters`)
+                  : queueFull
+                    ? (zh ? '排队已满，请稍后发送' : 'Queue full, try again later')
+                    : sending
+                      ? (zh ? '回复中 · Enter 排队' : 'Replying · Enter to queue')
+                      : (zh ? 'Enter 发送 · Shift+Enter 换行' : 'Enter to send · Shift+Enter for newline')}
+              </div>
             </div>
           </form>
-
-          {/* 状态条 */}
-          <div className="flex items-center justify-between gap-3 border-t border-[var(--fh-border)] px-4 py-1.5 text-[11px] text-[var(--fh-text-secondary)]">
-            <span className="truncate">{pageLabel(location.pathname, zh)}</span>
-            {sending ? (
-              <span className="flex shrink-0 items-center gap-1.5">
-                <Loader2 className="h-3 w-3 animate-spin" />
-                {zh ? '处理中' : 'Working'}
-              </span>
-            ) : (
-              <span className="shrink-0 truncate">
-                {settingsSummary?.default_provider && settingsSummary?.default_model
-                  ? `${settingsSummary.default_provider} · ${settingsSummary.default_model}`
-                  : '—'}
-              </span>
-            )}
-          </div>
         </div>
-      </aside>
-    </>
+      </ResearchPanel>
   )
 }

@@ -1,0 +1,109 @@
+.fh-ops {
+  max-width: 1360px;
+  margin-inline: auto;
+  padding: 28px clamp(16px, 4cqi, 40px);
+  color: var(--fh-text-secondary);
+  font-size: 12px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.fh-ops > header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding-bottom: 20px;
+  border-bottom: 1px solid var(--fh-border);
+}
+.fh-ops h1, .fh-ops h2 { font-weight: 600; color: var(--fh-text) }
+.fh-ops h1 { font-size: 24px; letter-spacing: -.02em; margin-bottom: 3px }
+.fh-ops h2 { font-size: 16px }
+.fh-ops-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 32px;
+  max-width: 100%;
+  padding: 4px 11px;
+  background: var(--fh-surface);
+  color: var(--fh-text);
+  border-radius: 7px;
+  border: 1px solid var(--fh-border);
+}
+.fh-ops-btn:disabled { opacity: .6; cursor: not-allowed }
+.fh-ops-btn:enabled:hover, .fh-ops-roster button:hover { background: var(--fh-surface-hover) }
+.fh-ops button[aria-pressed="true"] { background: var(--fh-accent-soft); color: var(--fh-accent) }
+.fh-ops-empty { padding: 48px 0; text-align: center; font-size: 14px }
+.fh-ops-alert {
+  margin-top: 16px;
+  padding: 10px 14px;
+  background: color-mix(in srgb, var(--fh-danger) 6%, var(--fh-surface));
+  color: var(--fh-danger);
+  border-radius: 8px;
+  font-size: 13px;
+}
+.fh-ops-summary {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 14px;
+  padding: 20px 0;
+  color: var(--fh-text);
+  border-bottom: 1px solid var(--fh-border);
+}
+.fh-ops-summary dt { color: var(--fh-text-secondary) }
+.fh-ops-summary dd { font-variant-numeric: tabular-nums; font-size: 21px; font-weight: 600 }
+.fh-ops-status { display: inline-flex; align-items: center; gap: 6px; font-weight: 500 }
+.fh-ops-status::before { content: ""; width: 6px; height: 6px; background: currentColor; border-radius: 50% }
+.fh-ops-status:is([data-state="active"], [data-state="completed"]) { color: var(--fh-success) }
+.fh-ops-status:is([data-state="running"], [data-state="started"]) { color: var(--fh-accent) }
+.fh-ops-status[data-state="failed"] { color: var(--fh-danger) }
+.fh-task-row {
+  display: grid;
+  grid-template-columns: 1.25fr 1.6fr .65fr .65fr .8fr 1.4fr;
+  gap: 10px 16px;
+  align-items: baseline;
+  padding-block: 15px;
+  border-bottom: 1px solid var(--fh-border);
+}
+.fh-task-head > :nth-child(n+3), .fh-task-value { text-align: right }
+.fh-task-value { font-variant-numeric: tabular-nums; color: var(--fh-text); font-size: 13px }
+.fh-task-value > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%) }
+.fh-ops-monitor {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(250px, 27%, 330px);
+  gap: 32px;
+  margin-top: 24px;
+}
+.fh-ops-events { margin-top: 16px; max-height: 68dvh; overflow-y: auto; scrollbar-width: thin }
+.fh-ops-event { padding: 16px 4px; border-top: 1px solid var(--fh-border) }
+.fh-ops-roster { display: grid; gap: 3px; margin-top: 10px }
+.fh-ops-roster button { padding: 9px 10px; border-radius: 8px; text-align: left }
+.fh-ops-roster strong { color: var(--fh-text) }
+@container desk (max-width: 880px) {
+  .fh-ops-monitor { grid-template-columns: minmax(0, 1fr) }
+  .fh-ops-roster { grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)) }
+  .fh-ops-events { max-height: 52dvh }
+  .fh-task-row { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 16px }
+  .fh-task-head { display: none }
+  .fh-task-value { text-align: left }
+  .fh-task-value > span {
+    position: static;
+    width: auto;
+    height: auto;
+    clip-path: none;
+    color: var(--fh-text-secondary);
+    margin-right: 8px;
+    font-size: 12px;
+  }
+}
+@container desk (max-width: 650px) {
+  .fh-ops-summary { grid-template-columns: repeat(3, minmax(0, 1fr)) }
+  .fh-ops-summary dd { font-size: 18px }
+  .fh-ops-btn { min-height: 36px }
+}
+@container desk (max-width: 420px) {
+  .fh-ops-summary { grid-template-columns: repeat(2, minmax(0, 1fr)) }
+  .fh-task-value > span { display: block }
+}

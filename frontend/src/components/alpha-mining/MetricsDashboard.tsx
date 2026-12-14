@@ -12,12 +12,12 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '../ui
 import { Badge } from '../ui/badge';
 import {
   RadarChart, PolarGrid, PolarAngleAxis, PolarRadiusAxis, Radar,
-  LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip,
-  ResponsiveContainer, Legend, Area, AreaChart, BarChart, Bar
+  XAxis, YAxis, CartesianGrid, Tooltip,
+  ResponsiveContainer, Legend, Area, AreaChart
 } from 'recharts';
 import {
   TrendingUp, TrendingDown, Activity, AlertTriangle,
-  Target, BarChart2, PieChart, Percent
+  BarChart2, PieChart
 } from 'lucide-react';
 import { useGlobalI18n } from '@/store/useLanguageStore';
 
@@ -37,6 +37,7 @@ interface MetricsDashboardProps {
   metrics: FactorMetrics | null;
   formula?: string;
   loading?: boolean;
+  compact?: boolean;
   returnsCurve?: { date: string; strategy: number; benchmark: number }[];
 }
 
@@ -44,6 +45,7 @@ const MetricsDashboard: React.FC<MetricsDashboardProps> = ({
   metrics,
   formula,
   loading = false,
+  compact = false,
   returnsCurve,
 }) => {
   const t = useGlobalI18n();
@@ -73,6 +75,30 @@ const MetricsDashboard: React.FC<MetricsDashboardProps> = ({
     );
   }
 
+  const coreMetrics = [
+    ['Sortino', metrics.sortino_ratio.toFixed(4)],
+    ['Sharpe', metrics.sharpe_ratio.toFixed(4)],
+    ['IC', metrics.ic.toFixed(4)],
+    ['Rank IC', metrics.rank_ic.toFixed(4)],
+  ];
+  const summary = (
+    <dl className="alpha-metrics">
+      {(compact ? [
+        ...coreMetrics,
+        [t.alphaMining.metrics.totalReturn, `${(metrics.total_return * 100).toFixed(2)}%`],
+        [t.alphaMining.metrics.maxDrawdown, `${(metrics.max_drawdown * 100).toFixed(2)}%`],
+        [t.alphaMining.metrics.winRate, `${(metrics.win_rate * 100).toFixed(2)}%`],
+        [t.alphaMining.metrics.dailyTurnover, `${(metrics.turnover * 100).toFixed(2)}%`],
+      ] : coreMetrics).map(([label, value]) => (
+        <div key={label}>
+          <dt className="text-xs text-[var(--fh-text-secondary)]">{label}</dt>
+          <dd className="font-mono-num mt-1 text-base font-semibold">{value}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+  if (compact) return summary;
+
   // 雷达图数据（归一化到 0-100）
   const radarData = [
     { 
@@ -96,7 +122,7 @@ const MetricsDashboard: React.FC<MetricsDashboardProps> = ({
       fullMark: 100 
     },
     { 
-      metric: 'Win Rate', 
+      metric: t.alphaMining.metrics.winRate,
       value: metrics.win_rate * 100, 
       fullMark: 100 
     },
@@ -111,15 +137,15 @@ const MetricsDashboard: React.FC<MetricsDashboardProps> = ({
   const rating = getFactorRating(metrics, t);
 
   return (
-    <div className="space-y-4">
+    <div className="min-w-0 space-y-4 fh-cq">
       {/* 因子表达式 & 评级 */}
       {formula && (
         <Card className="border-[var(--fh-accent-border)] bg-[var(--fh-surface-muted)]/60">
           <CardContent className="py-4">
-            <div className="flex items-center justify-between">
-              <div>
-                <div className="text-xs text-gray-500 mb-1">{t.alphaMining.metrics.currentFactor}</div>
-                <code className="text-sm font-mono font-medium text-gray-800">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="min-w-0">
+                <div className="text-xs text-[var(--fh-text-secondary)] mb-1">{t.alphaMining.metrics.currentFactor}</div>
+                <code className="text-sm font-mono font-medium">
                   {formula}
                 </code>
               </div>
@@ -132,44 +158,10 @@ const MetricsDashboard: React.FC<MetricsDashboardProps> = ({
         </Card>
       )}
 
-      {/* 主要指标卡片 */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-        <MetricCard
-          label="Sortino Ratio"
-          value={metrics.sortino_ratio.toFixed(4)}
-          description={t.alphaMining.metrics.maxDrawdown}
-          icon={<Target className="w-4 h-4" />}
-          trend={metrics.sortino_ratio > 0 ? 'up' : 'down'}
-          good={metrics.sortino_ratio > 1}
-        />
-        <MetricCard
-          label="Sharpe Ratio"
-          value={metrics.sharpe_ratio.toFixed(4)}
-          description={t.alphaMining.metrics.maxDrawdown}
-          icon={<TrendingUp className="w-4 h-4" />}
-          trend={metrics.sharpe_ratio > 0 ? 'up' : 'down'}
-          good={metrics.sharpe_ratio > 0.5}
-        />
-        <MetricCard
-          label="IC"
-          value={metrics.ic.toFixed(4)}
-          description={t.alphaMining.metrics.maxDrawdown}
-          icon={<Activity className="w-4 h-4" />}
-          trend={metrics.ic > 0 ? 'up' : 'down'}
-          good={Math.abs(metrics.ic) > 0.03}
-        />
-        <MetricCard
-          label="Rank IC"
-          value={metrics.rank_ic.toFixed(4)}
-          description={t.alphaMining.metrics.maxDrawdown}
-          icon={<BarChart2 className="w-4 h-4" />}
-          trend={metrics.rank_ic > 0 ? 'up' : 'down'}
-          good={Math.abs(metrics.rank_ic) > 0.03}
-        />
-      </div>
+      {summary}
 
       {/* 雷达图 & 风险指标 */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+      <div className="alpha-charts grid gap-4">
         {/* 雷达图 */}
         <Card>
           <CardHeader className="pb-2">
@@ -181,11 +173,11 @@ const MetricsDashboard: React.FC<MetricsDashboardProps> = ({
           <CardContent>
             <div className="h-64">
               <ResponsiveContainer width="100%" height="100%">
-                <RadarChart data={radarData}>
-                  <PolarGrid stroke="#e5e7eb" />
+                <RadarChart data={radarData} outerRadius="62%">
+                  <PolarGrid stroke="var(--fh-border-strong)" />
                   <PolarAngleAxis 
                     dataKey="metric" 
-                    tick={{ fontSize: 11, fill: '#6b7280' }}
+                    tick={{ fontSize: 11, fill: 'var(--fh-text-secondary)' }}
                   />
                   <PolarRadiusAxis 
                     angle={30} 
@@ -195,16 +187,16 @@ const MetricsDashboard: React.FC<MetricsDashboardProps> = ({
                   <Radar
                     name={t.alphaMining.metrics.currentFactor}
                     dataKey="value"
-                    stroke="#6366f1"
-                    fill="#6366f1"
+                    stroke="var(--fh-accent)"
+                    fill="var(--fh-accent)"
                     fillOpacity={0.3}
                     strokeWidth={2}
                   />
                   <Tooltip
                     contentStyle={{
-                      backgroundColor: 'rgba(255, 255, 255, 0.95)',
+                      backgroundColor: 'var(--fh-surface)',
                       borderRadius: '8px',
-                      border: '1px solid #e5e7eb',
+                      border: '1px solid var(--fh-border)',
                       fontSize: 12,
                     }}
                     formatter={(value: number) => [`${value.toFixed(1)}`, t.alphaMining.metrics.currentFactor]}
@@ -290,9 +282,9 @@ const MetricsDashboard: React.FC<MetricsDashboardProps> = ({
             <div className="pt-2 border-t">
               <div className="flex justify-between items-center">
                 <span className="text-sm text-gray-600">{t.alphaMining.metrics.totalReturn}</span>
-                <span className={`text-lg font-bold ${
-                  metrics.total_return > 0 ? 'text-green-600' : 'text-red-600'
-                }`}>
+                <span className="text-lg font-bold" style={{
+                  color: metrics.total_return > 0 ? 'var(--fh-up)' : metrics.total_return < 0 ? 'var(--fh-down)' : undefined,
+                }}>
                   {metrics.total_return > 0 ? '+' : ''}
                   {(metrics.total_return * 100).toFixed(2)}%
                 </span>
@@ -375,58 +367,18 @@ const MetricsDashboard: React.FC<MetricsDashboardProps> = ({
         </Card>
       )}
 
-      {/* 指标说明 */}
-      <Card className="bg-gray-50">
+      <details className="text-xs text-[var(--fh-text-secondary)]">
+        <summary className="cursor-pointer">{t.alphaMining.metrics.metricDesc}</summary>
         <CardContent className="py-3">
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-xs text-gray-600">
-            <div><strong>Sortino:</strong> {t.alphaMining.metrics.sortinoDesc}</div>
-            <div><strong>Sharpe:</strong> {t.alphaMining.metrics.sharpeDesc}</div>
-            <div><strong>IC:</strong> {t.alphaMining.metrics.icDesc}</div>
-            <div><strong>Max DD:</strong> {t.alphaMining.metrics.maxDDDesc}</div>
+          <div className="grid gap-3">
+            <div>{t.alphaMining.metrics.sortinoDesc}</div>
+            <div>{t.alphaMining.metrics.sharpeDesc}</div>
+            <div>{t.alphaMining.metrics.icDesc}</div>
+            <div>{t.alphaMining.metrics.maxDDDesc}</div>
           </div>
         </CardContent>
-      </Card>
+      </details>
     </div>
-  );
-};
-
-// 单个指标卡片
-interface MetricCardProps {
-  label: string;
-  value: string;
-  description: string;
-  icon: React.ReactNode;
-  trend?: 'up' | 'down';
-  good?: boolean;
-}
-
-const MetricCard: React.FC<MetricCardProps> = ({
-  label,
-  value,
-  description,
-  icon,
-  trend,
-  good,
-}) => {
-  return (
-    <Card className={good ? 'border-green-200 bg-green-50/50' : ''}>
-      <CardContent className="p-3">
-        <div className="flex items-center gap-2 text-gray-500 mb-1">
-          {icon}
-          <span className="text-xs">{label}</span>
-        </div>
-        <div className="flex items-center gap-1">
-          <span className={`text-lg font-bold ${
-            good ? 'text-green-600' : trend === 'down' ? 'text-red-600' : ''
-          }`}>
-            {value}
-          </span>
-          {trend === 'up' && <TrendingUp className="w-3 h-3 text-green-500" />}
-          {trend === 'down' && <TrendingDown className="w-3 h-3 text-red-500" />}
-        </div>
-        <div className="text-xs text-gray-400 mt-0.5">{description}</div>
-      </CardContent>
-    </Card>
   );
 };
 
@@ -437,7 +389,7 @@ function normalizeMetric(value: number, min: number, max: number): number {
 }
 
 // 因子评级
-function getFactorRating(metrics: FactorMetrics, t: any): {
+function getFactorRating(metrics: FactorMetrics, t: ReturnType<typeof useGlobalI18n>): {
   label: string;
   className: string;
   icon: React.ReactNode;

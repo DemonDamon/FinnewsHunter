@@ -1,18 +1,5 @@
-/**
- * Alpha Mining 因子挖掘页面（增强版）
- * 
- * 技术亮点展示：
- * - 符号回归 + RL: Transformer 策略网络 + REINFORCE 算法
- * - DSL 系统: 21 个时序/算术/条件操作符
- * - 情感融合: 支持新闻情感特征增强因子效果
- * - 完整评估: Sortino/Sharpe/IC/Rank IC 等指标
- * - AgenticX 集成: BaseTool 封装，支持 Agent 调用
- */
-
-import React, { useState, useEffect, useCallback } from 'react';
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '../components/ui/card';
+import React, { useState, useRef, useCallback, useEffect } from 'react';
 import { Button } from '../components/ui/button';
-import { Badge } from '../components/ui/badge';
 import { alphaMiningApi } from '../lib/api-client';
 import type { AlphaMiningFactor, AlphaMiningMetrics } from '../lib/api-client';
 import {
@@ -28,11 +15,10 @@ import {
   TabsList,
   TabsTrigger,
 } from '@/components/ui/tabs';
-import {
-  Zap, Code, BarChart2, Heart, Bot,
-  RefreshCw, ChevronRight, Brain
-} from 'lucide-react';
+import { RefreshCw, Play } from 'lucide-react';
 import { useLanguageStore } from '@/store/useLanguageStore';
+import { toEvaluationFormula } from '@/components/alpha-mining/formula';
+import '@/components/alpha-mining/alpha-mining.css';
 
 // ============================================================================
 // 国际化文案
@@ -40,101 +26,65 @@ import { useLanguageStore } from '@/store/useLanguageStore';
 
 const i18n = {
   zh: {
-    title: 'Alpha因子挖掘',
-    subtitle: '',
+    title: 'Alpha 因子挖掘',
+    sample: '模拟样本',
+    retry: '重试',
     tabs: {
       overview: '概览',
       training: '训练',
-      evaluate: '评估',
+      evaluate: '回测',
       sentiment: '情感融合',
       agent: 'Agent',
     },
-    techBadges: {
-      rl: '符号回归 + RL',
-      dsl: '21 个 DSL 操作符',
-      sentiment: '情感融合',
-      metrics: '完整评估体系',
-      agent: 'AgenticX 集成',
-    },
-    dsl: {
-      title: 'DSL 操作符系统',
-      desc: '21 个可组合操作符，支持算术/时序/条件运算',
-    },
     factors: {
-      title: '已发现的因子',
-      desc: '按 Sortino Ratio 排序的最优因子',
+      title: '因子表现',
+      refresh: '刷新因子',
+      error: '因子列表加载失败',
       empty: '暂无已发现的因子',
-      emptyHint: '去"训练"标签页启动因子挖掘',
+      train: '开始训练',
       loading: '加载中...',
     },
-    arch: {
-      title: '系统架构',
-      features: '特征数据',
-      featuresDesc: '行情 + 情感',
-      generator: 'AlphaGenerator',
-      generatorDesc: 'Transformer',
-      vm: 'FactorVM',
-      vmDesc: 'StackVM 执行',
-      evaluator: 'Evaluator',
-      evaluatorDesc: '回测评估',
-      rl: 'REINFORCE',
-      rlDesc: '策略梯度',
-    },
     evaluate: {
-      expression: '因子表达式',
-      placeholder: '点击下方操作符构建表达式，如: ADD(RET, MA5(VOL))',
-      button: '评估因子',
-      evaluating: '评估中...',
-      operators: '操作符',
+      expression: '因子公式',
+      placeholder: '例如 ADD(RET, MA5(VOL))',
+      button: '运行回测',
+      evaluating: '正在回测…',
+      operators: '特征与操作符',
+      error: '回测失败',
+      syntax: '请检查公式的括号和参数。',
+      results: '回测结果',
+      details: '查看完整指标',
     },
   },
   en: {
     title: 'Alpha Mining',
-    subtitle: '',
+    sample: 'Simulated data',
+    retry: 'Retry',
     tabs: {
       overview: 'Overview',
       training: 'Training',
-      evaluate: 'Evaluate',
+      evaluate: 'Backtest',
       sentiment: 'Sentiment',
       agent: 'Agent',
     },
-    techBadges: {
-      rl: 'Symbolic Regression + RL',
-      dsl: '21 DSL Operators',
-      sentiment: 'Sentiment Fusion',
-      metrics: 'Full Evaluation',
-      agent: 'AgenticX Integration',
-    },
-    dsl: {
-      title: 'DSL Operator System',
-      desc: '21 composable operators for arithmetic/timeseries/conditional operations',
-    },
     factors: {
-      title: 'Discovered Factors',
-      desc: 'Top factors ranked by Sortino Ratio',
+      title: 'Factor performance',
+      refresh: 'Refresh factors',
+      error: 'Could not load factors',
       empty: 'No factors discovered yet',
-      emptyHint: 'Go to "Training" tab to start factor mining',
+      train: 'Start training',
       loading: 'Loading...',
     },
-    arch: {
-      title: 'System Architecture',
-      features: 'Features',
-      featuresDesc: 'Price + Sentiment',
-      generator: 'AlphaGenerator',
-      generatorDesc: 'Transformer',
-      vm: 'FactorVM',
-      vmDesc: 'StackVM Executor',
-      evaluator: 'Evaluator',
-      evaluatorDesc: 'Backtesting',
-      rl: 'REINFORCE',
-      rlDesc: 'Policy Gradient',
-    },
     evaluate: {
-      expression: 'Factor Expression',
-      placeholder: 'Click operators below to build expression, e.g.: ADD(RET, MA5(VOL))',
-      button: 'Evaluate',
-      evaluating: 'Evaluating...',
-      operators: 'Operators',
+      expression: 'Factor formula',
+      placeholder: 'e.g. ADD(RET, MA5(VOL))',
+      button: 'Run backtest',
+      evaluating: 'Backtesting…',
+      operators: 'Features & operators',
+      error: 'Backtest failed',
+      syntax: 'Check the parentheses and arguments.',
+      results: 'Backtest results',
+      details: 'View all metrics',
     },
   },
 };
@@ -146,24 +96,32 @@ const i18n = {
 const AlphaMiningPage: React.FC = () => {
   const { lang } = useLanguageStore();
   const [activeTab, setActiveTab] = useState('overview');
-  const [factors, setFactors] = useState<AlphaMiningFactor[]>([]);
+  const [operatorsOpen, setOperatorsOpen] = useState(false);
+  const [factors, setFactors] = useState<AlphaMiningFactor[] | null>(null);
   const [isLoadingFactors, setIsLoadingFactors] = useState(true);
   const [evaluateFormula, setEvaluateFormula] = useState('');
   const [evaluateResult, setEvaluateResult] = useState<AlphaMiningMetrics | null>(null);
   const [isEvaluating, setIsEvaluating] = useState(false);
+  const [evaluationError, setEvaluationError] = useState<string | null>(null);
+  const evaluationId = useRef(0);
+  const factorsId = useRef(0);
+  const editor = useRef<HTMLTextAreaElement>(null);
 
   const t = i18n[lang];
 
   // 加载已发现的因子
   const loadFactors = useCallback(async () => {
+    const id = ++factorsId.current;
     setIsLoadingFactors(true);
     try {
       const response = await alphaMiningApi.getFactors(20);
-      setFactors(response.factors || []);
-    } catch (error) {
-      console.error('Failed to load factors:', error);
+      if (id === factorsId.current) {
+        setFactors(response.success && Array.isArray(response.factors) ? response.factors : null);
+      }
+    } catch {
+      if (id === factorsId.current) setFactors(null);
     } finally {
-      setIsLoadingFactors(false);
+      if (id === factorsId.current) setIsLoadingFactors(false);
     }
   }, []);
 
@@ -171,227 +129,186 @@ const AlphaMiningPage: React.FC = () => {
     loadFactors();
   }, [loadFactors]);
 
-  // 评估因子
-  const handleEvaluate = useCallback(async () => {
-    if (!evaluateFormula.trim()) return;
-    
+  // An edit invalidates even a still-running request for the previous formula.
+  const changeFormula = useCallback((formula: string) => {
+    ++evaluationId.current;
+    setEvaluateFormula(formula);
+    setEvaluateResult(null);
+    setEvaluationError(null);
+    setIsEvaluating(false);
+  }, []);
+
+  const handleEvaluate = async () => {
+    if (!evaluateFormula.trim() || isEvaluating) return;
+    const id = ++evaluationId.current;
+    setEvaluateResult(null);
+    setEvaluationError(null);
+    const formula = toEvaluationFormula(evaluateFormula);
+    if (!formula) {
+      setEvaluationError(t.evaluate.syntax);
+      return;
+    }
     setIsEvaluating(true);
     try {
-      const response = await alphaMiningApi.evaluate({ formula: evaluateFormula });
-      if (response.success && response.metrics) {
-        setEvaluateResult(response.metrics);
+      const { success, metrics, error } = await alphaMiningApi.evaluate({ formula });
+      if (id !== evaluationId.current) return;
+      if (success && metrics && [
+        metrics.sortino_ratio, metrics.sharpe_ratio, metrics.ic, metrics.rank_ic,
+        metrics.max_drawdown, metrics.turnover, metrics.total_return, metrics.win_rate,
+      ].every(Number.isFinite)) {
+        setEvaluateResult(metrics);
+      } else {
+        setEvaluationError(error || '');
       }
     } catch (error) {
-      console.error('Evaluate error:', error);
+      if (id === evaluationId.current) setEvaluationError(error instanceof Error ? error.message : '');
     } finally {
-      setIsEvaluating(false);
+      if (id === evaluationId.current) setIsEvaluating(false);
     }
-  }, [evaluateFormula]);
-
-  // 插入操作符到表达式
-  const handleOperatorClick = (op: string) => {
-    setEvaluateFormula(prev => prev ? `${prev} ${op}` : op);
   };
 
-  // 插入特征到表达式
-  const handleFeatureClick = (feature: string) => {
-    setEvaluateFormula(prev => prev ? `${prev} ${feature}` : feature);
+  const appendToken = (token: string) => {
+    changeFormula(`${evaluateFormula.trim()} ${token}`.trim());
   };
 
   // 训练完成回调
   const handleTrainingComplete = useCallback((result: { best_score: number; best_formula: string }) => {
     loadFactors(); // 刷新因子列表
     if (result.best_formula) {
-      setEvaluateFormula(result.best_formula);
+      changeFormula(result.best_formula);
     }
-  }, [loadFactors]);
+  }, [loadFactors, changeFormula]);
+
+  const rows = factors?.slice(0, 10) ?? [];
+  const columns = (['sortino', 'sharpe', 'ic'] as const).filter(
+    key => key === 'sortino' || rows.some(row => Number.isFinite(row[key]))
+  );
+  const metricLabels = { sortino: 'Sortino', sharpe: 'Sharpe', ic: 'IC' };
+
+  const formulaEditor = (
+    <section className="min-w-0 fh-cq">
+      <label htmlFor="alpha-formula" className="block py-2 text-sm font-semibold">{t.evaluate.expression}</label>
+      <textarea
+        ref={editor}
+        id="alpha-formula"
+        spellCheck={false}
+        value={evaluateFormula}
+        onChange={event => changeFormula(event.target.value)}
+        placeholder={t.evaluate.placeholder}
+        className="block min-h-28 w-full resize-y rounded-lg border border-[var(--fh-border-strong)] bg-[var(--fh-surface)] p-3 font-mono text-sm leading-relaxed"
+      />
+      <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+        <button
+          type="button"
+          className="alpha-link"
+          aria-expanded={operatorsOpen}
+          onClick={() => setOperatorsOpen(!operatorsOpen)}
+        >
+          {operatorsOpen ? '−' : '+'} {t.evaluate.operators}
+        </button>
+        <Button size="sm" onClick={handleEvaluate} disabled={isEvaluating || !evaluateFormula.trim()}>
+          <Play />
+          {isEvaluating ? t.evaluate.evaluating : evaluationError !== null ? t.retry : t.evaluate.button}
+        </Button>
+      </div>
+      {evaluationError !== null && (
+        <p role="alert" className="mt-3 text-sm text-[var(--fh-danger)]">
+          {t.evaluate.error}{evaluationError && ` · ${evaluationError}`}
+        </p>
+      )}
+      {evaluateResult && activeTab === 'overview' && (
+        <div className="mt-5" role="status">
+          <div className="mb-2 flex items-center justify-between">
+            <h2 className="text-sm font-semibold">{t.evaluate.results}</h2>
+            <button className="alpha-link" onClick={() => setActiveTab('evaluate')}>{t.evaluate.details}</button>
+          </div>
+          <MetricsDashboard metrics={evaluateResult} compact />
+        </div>
+      )}
+      {operatorsOpen && (
+        <div className="mt-5">
+          <OperatorGrid onOperatorClick={appendToken} onFeatureClick={appendToken} compact />
+        </div>
+      )}
+    </section>
+  );
 
   return (
-    <div className="mx-auto min-h-full max-w-[1360px] space-y-6 bg-[var(--fh-bg)] px-6 py-6 text-[var(--fh-text)] sm:px-8">
-      {/* Header */}
-      <div className="border-b border-[var(--fh-border)] pb-4">
-        <h1 className="font-editorial text-xl font-semibold tracking-tight text-[var(--fh-text)]">
-          {t.title}
-        </h1>
-        {t.subtitle && (
-          <p className="mt-1 text-xs text-[var(--fh-text-secondary)]">{t.subtitle}</p>
-        )}
-      </div>
-
-      {/* 主内容区 - Tab 切换 */}
-      <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-6">
-        <TabsList className="grid w-full max-w-xl grid-cols-5">
-          <TabsTrigger value="overview" className="gap-1.5 text-xs">
-            <Code className="h-3.5 w-3.5" />
-            {t.tabs.overview}
-          </TabsTrigger>
-          <TabsTrigger value="training" className="gap-1.5 text-xs">
-            <Zap className="h-3.5 w-3.5" />
-            {t.tabs.training}
-          </TabsTrigger>
-          <TabsTrigger value="evaluate" className="gap-1.5 text-xs">
-            <BarChart2 className="h-3.5 w-3.5" />
-            {t.tabs.evaluate}
-          </TabsTrigger>
-          <TabsTrigger value="sentiment" className="gap-1.5 text-xs">
-            <Heart className="h-3.5 w-3.5" />
-            {t.tabs.sentiment}
-          </TabsTrigger>
-          <TabsTrigger value="agent" className="gap-1.5 text-xs">
-            <Bot className="h-3.5 w-3.5" />
-            {t.tabs.agent}
-          </TabsTrigger>
+    <div className="fh-alpha mx-auto max-w-[1240px]">
+      <header className="mb-4 flex flex-wrap items-center gap-3">
+        <h1 className="font-editorial text-xl font-semibold tracking-tight">{t.title}</h1>
+        <span className="text-xs text-[var(--fh-text-secondary)]">{t.sample}</span>
+      </header>
+      <Tabs value={activeTab} onValueChange={setActiveTab}>
+        <TabsList className="alpha-tabs">
+          {Object.entries(t.tabs).map(([key, label]) => (
+            <TabsTrigger key={key} value={key}>{label}</TabsTrigger>
+          ))}
         </TabsList>
-
-        {/* 概览 Tab */}
-        <TabsContent value="overview" className="space-y-6">
-          <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-            {/* DSL 操作符展示 */}
-            <Card>
-              <CardHeader>
-                <CardTitle className="flex items-center gap-2">
-                  <Code className="h-4 w-4 text-[var(--fh-accent)]" />
-                  {t.dsl.title}
-                </CardTitle>
-                <CardDescription>{t.dsl.desc}</CardDescription>
-              </CardHeader>
-              <CardContent>
-                <OperatorGrid
-                  onOperatorClick={handleOperatorClick}
-                  onFeatureClick={handleFeatureClick}
-                  compact
-                />
-              </CardContent>
-            </Card>
-
-            {/* 已发现的因子 */}
-            <Card>
-              <CardHeader>
-                <div className="flex items-center justify-between">
-                  <div>
-                    <CardTitle className="flex items-center gap-2">
-                      <BarChart2 className="h-4 w-4 text-[var(--fh-accent)]" />
-                      {t.factors.title}
-                    </CardTitle>
-                    <CardDescription>{t.factors.desc}</CardDescription>
-                  </div>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={loadFactors}
-                    className="h-8 border-[var(--fh-border)] bg-[var(--fh-surface)]"
-                  >
-                    <RefreshCw className={`h-3.5 w-3.5 text-[var(--fh-accent)] ${isLoadingFactors ? 'animate-spin' : ''}`} />
-                  </Button>
+        <TabsContent value="overview">
+          <div className="alpha-workbench">
+            {formulaEditor}
+            <section className="min-w-0">
+              <div className="mb-2 flex items-center justify-between">
+                <h2 className="text-sm font-semibold">{t.factors.title}</h2>
+                <button className="alpha-link flex items-center gap-1.5 p-2" disabled={isLoadingFactors} onClick={loadFactors}>
+                  <RefreshCw className={`h-3.5 w-3.5 ${isLoadingFactors ? 'animate-spin' : ''}`} />
+                  {!isLoadingFactors && !factors ? t.retry : t.factors.refresh}
+                </button>
+              </div>
+              {isLoadingFactors ? (
+                <p className="alpha-notice" role="status">{t.factors.loading}</p>
+              ) : !factors ? (
+                <p className="alpha-notice" role="alert">{t.factors.error}</p>
+              ) : !factors.length ? (
+                <div className="alpha-notice">
+                  {t.factors.empty}
+                  <button className="alpha-link ml-3" onClick={() => setActiveTab('training')}>{t.factors.train}</button>
                 </div>
-              </CardHeader>
-              <CardContent>
-                {isLoadingFactors ? (
-                  <div className="py-10 text-center text-xs text-[var(--fh-text-secondary)]">
-                    {t.factors.loading}
+              ) : (
+                <>
+                  <div className="alpha-row text-xs text-[var(--fh-text-secondary)]">
+                    <span>{t.evaluate.expression}</span>
+                    {columns.map(key => <span key={key}>{metricLabels[key]}</span>)}
                   </div>
-                ) : factors.length === 0 ? (
-                  <div className="rounded-lg border border-dashed border-[var(--fh-border)] bg-[var(--fh-surface-muted)]/40 py-12 text-center">
-                    <BarChart2 className="mx-auto mb-2 h-7 w-7 text-[var(--fh-text-secondary)]/40" />
-                    <p className="text-sm font-medium text-[var(--fh-text)]">{t.factors.empty}</p>
-                    <p className="mt-1 text-xs text-[var(--fh-text-secondary)]">{t.factors.emptyHint}</p>
-                  </div>
-                ) : (
-                  <div className="max-h-96 space-y-2 overflow-y-auto">
-                    {factors.slice(0, 10).map((factor, idx) => (
-                      <FactorCard
-                        key={idx}
-                        factor={factor}
-                        rank={idx + 1}
-                        onSelect={() => setEvaluateFormula(factor.formula_str)}
-                      />
-                    ))}
-                  </div>
-                )}
-              </CardContent>
-            </Card>
+                  {rows.map((factor, index) => (
+                    <button
+                      key={`${factor.formula_str}-${index}`}
+                      className="alpha-row font-mono-num text-xs"
+                      aria-pressed={factor.formula_str === evaluateFormula}
+                      onClick={() => {
+                        changeFormula(factor.formula_str);
+                        editor.current?.focus();
+                      }}
+                    >
+                      <span>
+                        <code className="block truncate" title={factor.formula_str}>{factor.formula_str}</code>
+                        {factor.discovered_at && (
+                          <time className="text-[11px] text-[var(--fh-text-secondary)]">
+                            {new Date(factor.discovered_at).toLocaleString(lang)}
+                          </time>
+                        )}
+                      </span>
+                      {columns.map(key => {
+                        const value = factor[key];
+                        return <span key={key}>{value != null && Number.isFinite(value) ? value.toFixed(3) : '—'}</span>;
+                      })}
+                    </button>
+                  ))}
+                </>
+              )}
+            </section>
           </div>
-
-          {/* 系统架构说明 */}
-          <Card>
-            <CardContent className="py-6">
-              <div className="mb-5 flex items-center justify-between">
-                <h3 className="flex items-center gap-2 text-sm font-semibold text-[var(--fh-text)]">
-                  <Brain className="h-4 w-4 text-[var(--fh-accent)]" />
-                  {t.arch.title}
-                </h3>
-                <span className="font-mono-num text-[11px] uppercase tracking-[0.12em] text-[var(--fh-text-secondary)]">
-                  CLOSED-LOOP PIPELINE
-                </span>
-              </div>
-              <div className="flex flex-wrap items-center justify-center gap-2.5">
-                <ArchNode label={t.arch.features} sub={t.arch.featuresDesc} />
-                <ChevronRight className="h-4 w-4 text-[var(--fh-text-secondary)]" />
-                <ArchNode label={t.arch.generator} sub={t.arch.generatorDesc} highlight />
-                <ChevronRight className="h-4 w-4 text-[var(--fh-text-secondary)]" />
-                <ArchNode label={t.arch.vm} sub={t.arch.vmDesc} />
-                <ChevronRight className="h-4 w-4 text-[var(--fh-text-secondary)]" />
-                <ArchNode label={t.arch.evaluator} sub={t.arch.evaluatorDesc} />
-                <ChevronRight className="h-4 w-4 text-[var(--fh-text-secondary)]" />
-                <ArchNode label={t.arch.rl} sub={t.arch.rlDesc} highlight />
-              </div>
-            </CardContent>
-          </Card>
         </TabsContent>
-
-        {/* 训练 Tab */}
         <TabsContent value="training">
           <TrainingMonitor onTrainingComplete={handleTrainingComplete} />
         </TabsContent>
-
-        {/* 评估 Tab */}
-        <TabsContent value="evaluate" className="space-y-6">
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-            {/* 左侧：操作符和输入 */}
-            <div className="space-y-4">
-              <Card>
-                <CardHeader className="pb-2">
-                  <CardTitle className="text-sm">{t.evaluate.expression}</CardTitle>
-                </CardHeader>
-                <CardContent>
-                  <textarea
-                    value={evaluateFormula}
-                    onChange={(e) => setEvaluateFormula(e.target.value)}
-                    placeholder={t.evaluate.placeholder}
-                    className="w-full px-3 py-2 border rounded-md font-mono text-sm h-24"
-                  />
-                  <Button
-                    onClick={handleEvaluate}
-                    disabled={isEvaluating || !evaluateFormula.trim()}
-                    className="w-full mt-2"
-                  >
-                    {isEvaluating ? t.evaluate.evaluating : t.evaluate.button}
-                  </Button>
-                </CardContent>
-              </Card>
-
-              <Card>
-                <CardHeader className="pb-2">
-                  <CardTitle className="text-sm">{t.evaluate.operators}</CardTitle>
-                </CardHeader>
-                <CardContent>
-                  <OperatorGrid
-                    onOperatorClick={handleOperatorClick}
-                    onFeatureClick={handleFeatureClick}
-                    compact
-                  />
-                </CardContent>
-              </Card>
-            </div>
-
-            {/* 右侧：评估结果 */}
-            <div className="lg:col-span-2">
-              <MetricsDashboard
-                metrics={evaluateResult}
-                formula={evaluateFormula}
-                loading={isEvaluating}
-              />
-            </div>
+        <TabsContent value="evaluate">
+          <div className="alpha-workbench">
+            {formulaEditor}
+            {evaluationError === null && (
+              <MetricsDashboard metrics={evaluateResult} formula={evaluateFormula} loading={isEvaluating} />
+            )}
           </div>
         </TabsContent>
 
@@ -408,74 +325,5 @@ const AlphaMiningPage: React.FC = () => {
     </div>
   );
 };
-
-// ============================================================================
-// 子组件
-// ============================================================================
-
-const TechBadge: React.FC<{ icon: React.ReactNode; label: string }> = ({ icon, label }) => (
-  <span className="inline-flex items-center gap-1.5 rounded-md border border-[var(--fh-border)] bg-[var(--fh-surface)] px-2.5 py-1 text-[11px] font-medium text-[var(--fh-text-secondary)]">
-    {icon}
-    {label}
-  </span>
-);
-
-interface FactorCardProps {
-  factor: AlphaMiningFactor;
-  rank: number;
-  onSelect: () => void;
-}
-
-const FactorCard: React.FC<FactorCardProps> = ({ factor, rank, onSelect }) => {
-  const sortinoStyle =
-    factor.sortino > 1
-      ? { backgroundColor: 'var(--fh-up-soft)', color: 'var(--fh-up)' }
-      : factor.sortino > 0
-        ? { backgroundColor: 'var(--fh-accent-soft)', color: 'var(--fh-accent)' }
-        : { backgroundColor: 'var(--fh-down-soft)', color: 'var(--fh-down)' };
-
-  return (
-    <div
-      className="cursor-pointer rounded-lg border border-[var(--fh-border)] bg-[var(--fh-surface-hover)]/60 p-3 transition-colors hover:border-[var(--fh-accent)]"
-      onClick={onSelect}
-    >
-      <div className="flex items-start justify-between gap-2">
-        <div className="flex items-center gap-2 min-w-0">
-          <span className="font-mono-num text-xs font-medium text-[var(--fh-text-secondary)]">#{rank}</span>
-          <code className="font-mono-num truncate text-xs font-medium text-[var(--fh-text)]" title={factor.formula_str}>
-            {factor.formula_str}
-          </code>
-        </div>
-        <Badge className="font-mono-num border-transparent text-xs" style={sortinoStyle}>
-          {factor.sortino.toFixed(3)}
-        </Badge>
-      </div>
-      {factor.discovered_at && (
-        <div className="font-mono-num mt-1 text-[11px] text-[var(--fh-text-secondary)]">
-          {new Date(factor.discovered_at).toLocaleString()}
-        </div>
-      )}
-    </div>
-  );
-};
-
-const ArchNode: React.FC<{ label: string; sub: string; highlight?: boolean }> = ({
-  label,
-  sub,
-  highlight,
-}) => (
-  <div
-    className={`min-w-[132px] rounded-lg border px-4 py-2.5 text-center transition-colors ${
-      highlight
-        ? 'border-[var(--fh-accent-border)] bg-[var(--fh-accent-soft)]'
-        : 'border-[var(--fh-border)] bg-[var(--fh-surface-muted)]/60'
-    }`}
-  >
-    <div className={`font-mono-num text-xs font-semibold ${highlight ? 'text-[var(--fh-accent)]' : 'text-[var(--fh-text)]'}`}>
-      {label}
-    </div>
-    <div className="mt-0.5 text-[11px] text-[var(--fh-text-secondary)]">{sub}</div>
-  </div>
-);
 
 export default AlphaMiningPage;

@@ -1,5 +1,8 @@
 import { useQuery } from '@tanstack/react-query'
 import { useState, useEffect } from 'react'
+import { Link } from 'react-router-dom'
+import { useLanguageStore } from '@/store/useLanguageStore'
+import { BrandMark } from '@/layout/ResearchPanel'
 import { toast } from 'sonner'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
@@ -56,6 +59,7 @@ export default function NewsDetailDrawer({
   open,
   onOpenChange,
 }: NewsDetailDrawerProps) {
+  const zh = useLanguageStore(s => s.lang === 'zh')
   const [analyzing, setAnalyzing] = useState(false)
   const [copiedId, setCopiedId] = useState<number | null>(null)
   const [showRawHtml, setShowRawHtml] = useState(false)  // 是否显示原始 HTML
@@ -86,7 +90,7 @@ export default function NewsDetailDrawer({
   }
 
   // 获取新闻详情
-  const { data: news, isLoading } = useQuery({
+  const { data: news, isLoading, isError, refetch } = useQuery({
     queryKey: ['news', 'detail', newsId],
     queryFn: () => newsApi.getNewsDetail(newsId!),
     enabled: !!newsId && open,
@@ -210,6 +214,11 @@ export default function NewsDetailDrawer({
               <p className="text-gray-500">加载中...</p>
             </div>
           </div>
+        ) : isError && !news ? (
+          <div className="flex h-full flex-col items-center justify-center gap-4" role="alert">
+            <SheetTitle>{zh ? '暂时无法读取报道' : 'Article unavailable'}</SheetTitle>
+            <Button variant="outline" onClick={() => refetch()}>{zh ? '重试' : 'Retry'}</Button>
+          </div>
         ) : !news ? (
           <div className="flex items-center justify-center h-full">
             <p className="text-gray-500">新闻不存在</p>
@@ -221,29 +230,42 @@ export default function NewsDetailDrawer({
               <SheetTitle className="text-2xl font-bold leading-tight pr-8">
                 {news.title}
               </SheetTitle>
-              <SheetDescription>
-                <div className="flex items-center gap-4 text-sm text-gray-500 mt-2">
-                  <div className="flex items-center gap-1">
-                    <span>{sourceInfo?.icon || '📰'}</span>
+              <SheetDescription className="mt-2 flex flex-wrap items-center gap-4 text-sm">
+                  <span className="flex items-center gap-1">
                     <span>{sourceInfo?.name || news.source}</span>
-                  </div>
+                  </span>
                   <span>•</span>
-                  <div className="flex items-center gap-1">
+                  <span className="flex items-center gap-1">
                     <Calendar className="w-3 h-3" />
                     <span>{formatRelativeTime(news.publish_time || news.created_at)}</span>
-                  </div>
+                  </span>
                   {news.author && (
                     <>
                       <span>•</span>
                       <span>作者：{news.author}</span>
                     </>
                   )}
-                </div>
               </SheetDescription>
             </SheetHeader>
 
             {/* 操作按钮栏 */}
             <div className="flex flex-wrap gap-2 pb-4 border-b">
+              <Button
+                variant="outline"
+                size="sm"
+                className="gap-2 text-[var(--fh-accent)]"
+                onMouseDown={e => e.preventDefault()}
+                onClick={e => {
+                  const selection = window.getSelection()
+                  const quote = selection?.anchorNode && e.currentTarget.parentElement?.parentElement?.contains(selection.anchorNode)
+                    ? selection.toString().trim() : ''
+                  const text = `${news.title} (${news.source} #${news.id})${quote ? `\n${quote}` : ''}`
+                  onOpenChange(false)
+                  window.dispatchEvent(new CustomEvent('fh:ask', { detail: text }))
+                }}
+              >
+                <BrandMark className="w-5" />{zh ? '问研究助手' : 'Ask assistant'}
+              </Button>
               <Button
                 variant="outline"
                 size="sm"
@@ -325,14 +347,15 @@ export default function NewsDetailDrawer({
                 </h3>
                 <div className="flex flex-wrap gap-2">
                   {news.stock_codes.map((code) => (
-                    <Badge
+                    <Link
                       key={code}
-                      variant="outline"
-                      className="font-mono-num text-xs bg-[var(--fh-surface-muted)] text-[var(--fh-text)] border-[var(--fh-border)] hover:border-[var(--fh-accent)] hover:text-[var(--fh-accent)] cursor-pointer px-2.5 py-1"
+                      to={`/stock/${code}#kline`}
+                      onClick={() => onOpenChange(false)}
+                      className="font-mono-num inline-flex items-center rounded-md border text-xs bg-[var(--fh-surface-muted)] text-[var(--fh-text)] border-[var(--fh-border)] hover:border-[var(--fh-accent)] hover:text-[var(--fh-accent)] px-2.5 py-1"
                     >
                       <TrendingUp className="w-3 h-3 mr-1" />
                       {code}
-                    </Badge>
+                    </Link>
                   ))}
                 </div>
               </div>

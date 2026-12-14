@@ -4,25 +4,23 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
+import { confirmAction } from '@/components/ui/confirmAction'
 import { Badge } from '@/components/ui/badge'
 import { stockApi, agentApi, knowledgeGraphApi, SSEDebateEvent } from '@/lib/api-client'
-import { formatRelativeTime } from '@/lib/utils'
 import NewsDetailDrawer from '@/components/NewsDetailDrawer'
 import { useGlobalI18n, useLanguageStore } from '@/store/useLanguageStore'
 import { useSettingsStore } from '@/store/useSettingsStore'
+import { useResearchDesk } from '@/store/useResearchDesk'
+import { ResearchPanel } from '@/layout/ResearchPanel'
 import DebateChatRoom, { ChatMessage, ChatRole } from '@/components/DebateChatRoom'
 import DebateHistorySidebar from '@/components/DebateHistorySidebar'
 import { useDebateStore, DebateSession } from '@/store/useDebateStore'
 import MentionInput, { type MentionTarget } from '@/components/MentionInput'
 import {
-  TrendingUp,
-  TrendingDown,
-  Minus,
+  Crosshair,
   Newspaper,
   BarChart3,
-  MessageSquare,
   RefreshCw,
-  Calendar,
   Swords,
   Bot,
   ThumbsUp,
@@ -37,10 +35,8 @@ import {
   ChevronDown,
   Copy,
   FileDown,
-  Settings,
   Trash2,
   Network,
-  Building2,
   StopCircle,
   History,
   X,
@@ -62,9 +58,11 @@ import {
   Bar,
   Legend,
   ComposedChart,
+  ReferenceLine,
   Line,
 } from 'recharts'
 import KLineChart from '@/components/KLineChart'
+import { lastChange, linkReports, marketTime, prepareBars } from '@/components/stockChartData'
 import type { DebateResponse } from '@/types/api'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
@@ -91,6 +89,7 @@ const getPeriodOptions = (t: any): { value: KLinePeriod; label: string; limit: n
 
 // 复权类型配置
 type KLineAdjust = 'qfq' | 'hfq' | ''
+const signed = (value: number) => `${value > 0 ? '+' : ''}${value.toFixed(2)}`
 const getAdjustOptions = (t: any): { value: KLineAdjust; label: string; tip: string }[] => [
   { value: 'qfq', label: t.stockDetail.qfq, tip: t.stockDetail.qfqTip },
   { value: '', label: t.stockDetail.noAdjust, tip: t.stockDetail.noAdjustTip },
@@ -114,6 +113,7 @@ interface CrawlTaskState {
 export default function StockAnalysisPage() {
   const t = useGlobalI18n()
   const { lang } = useLanguageStore()
+  const zh = lang === 'zh'
   const { code } = useParams<{ code: string }>()
   const navigate = useNavigate()
   const location = useLocation()
@@ -130,9 +130,10 @@ export default function StockAnalysisPage() {
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [newsDisplayCount, setNewsDisplayCount] = useState(12) // 默认显示12条
   const [newsExpanded, setNewsExpanded] = useState(true) // 新闻是否展开
+  const [chartExpanded, setChartExpanded] = useState(false)
+  const [selection, setSelection] = useState<{ day: string; timestamp?: number; locate: boolean } | null>(null)
   const [debateMode, setDebateMode] = useState<string>(globalDebateDefaults.default_mode) // 辩论模式
-  const [showModelSelector, setShowModelSelector] = useState(false) // 模型选择器显示状态
-  const [showKnowledgeGraph, setShowKnowledgeGraph] = useState(
+  const [showKnowledgeGraph] = useState(
     globalDebateDefaults.show_knowledge_graph
   ) // 是否展示知识图谱
   // Copilot 坞：右侧辩论面板可收起为右下角圆形浮钮，选择记忆在本地。
@@ -141,32 +142,28 @@ export default function StockAnalysisPage() {
     try { return localStorage.getItem('fh.stock.drawerWide') === '1' } catch { return false }
   })
   const [themePref, setThemePref] = useThemePreference()
+  const { assistantOpen, setAssistantOpen } = useResearchDesk()
   const [copilotOpen, setCopilotOpen] = useState<boolean>(() => {
     try {
-      return localStorage.getItem('fh.stock.copilotOpen') !== '0'
+      return window.innerWidth >= 1080 && localStorage.getItem('fh.stock.copilotOpen') !== '0'
     } catch {
-      return true
+      return false
     }
   })
-  useEffect(() => {
+  const debateVisible = copilotOpen && !assistantOpen
+  const toggleDebate = () => {
+    setAssistantOpen(false)
+    setCopilotOpen(!debateVisible)
     try {
-      localStorage.setItem('fh.stock.copilotOpen', copilotOpen ? '1' : '0')
+      localStorage.setItem('fh.stock.copilotOpen', debateVisible ? '0' : '1')
     } catch {
       // storage unavailable; keep in-memory state only
     }
-  }, [copilotOpen])
+  }
 
   useEffect(() => {
     try { localStorage.setItem('fh.stock.drawerWide', drawerWide ? '1' : '0') } catch {}
   }, [drawerWide])
-
-  // 停靠推挤：辩论抽屉展开时广播宽度（加宽态 880px），页面内容收缩让位不被遮挡
-  useEffect(() => {
-    document.documentElement.style.setProperty('--fh-stock-drawer-w', copilotOpen ? (drawerWide ? '900px' : '540px') : '0px')
-    return () => {
-      document.documentElement.style.setProperty('--fh-stock-drawer-w', '0px')
-    }
-  }, [copilotOpen, drawerWide])
 
   
   // 流式辩论状态
@@ -211,7 +208,6 @@ export default function StockAnalysisPage() {
     startSession, 
     addMessage: addMessageToStore, 
     syncMessages,
-    getStockSessions,
     loadSession,
     clearStockHistory,
     syncToBackend,
@@ -236,13 +232,16 @@ export default function StockAnalysisPage() {
 
   // 页面加载时检查是否有未完成的会话，并提示恢复
   useEffect(() => {
-    const checkAndRestoreSession = () => {
+    const controller = new AbortController()
+    const checkAndRestoreSession = async () => {
       const inProgressSession = getLatestInProgressSession(stockCode)
       if (inProgressSession && inProgressSession.messages.length > 0) {
         // 有未完成的会话，提示用户恢复
-        const shouldRestore = window.confirm(
-          `${t.stockDetail.detectIncompleteSession || '检测到有未完成的'}${inProgressSession.mode === 'realtime_debate' ? t.stockDetail.realtimeDebate : t.stockDetail.analysis || '分析'}${t.stockDetail.session || '会话'}（${inProgressSession.messages.length} ${t.stockDetail.messages || '条消息'}），${t.stockDetail.restore || '是否恢复'}？`
+        const shouldRestore = await confirmAction(
+          `${t.stockDetail.detectIncompleteSession || '检测到有未完成的'}${inProgressSession.mode === 'realtime_debate' ? t.stockDetail.realtimeDebate : t.stockDetail.analysis || '分析'}${t.stockDetail.session || '会话'}（${inProgressSession.messages.length} ${t.stockDetail.messages || '条消息'}），${t.stockDetail.restore || '是否恢复'}？`,
+          'restore', controller.signal,
         )
+        if (controller.signal.aborted) return
         if (shouldRestore) {
           restoreSessionState(inProgressSession)
           toast.success(t.stockDetail.sessionRestored)
@@ -258,7 +257,7 @@ export default function StockAnalysisPage() {
     
     // 延迟执行，确保 store 数据已加载
     const timer = setTimeout(checkAndRestoreSession, 500)
-    return () => clearTimeout(timer)
+    return () => { clearTimeout(timer); controller.abort() }
   }, [stockCode])
 
   // 恢复会话状态到页面
@@ -338,50 +337,26 @@ export default function StockAnalysisPage() {
     staleTime: 24 * 60 * 60 * 1000, // 缓存24小时
   })
   
-  // 股票名称：优先使用查询结果，否则显示代码
-  const stockName = stockInfo?.[0]?.name || stockCode
-
   // 获取股票概览
-  const { data: overview, isLoading: overviewLoading, refetch: refetchOverview } = useQuery({
+  const { data: overview } = useQuery({
     queryKey: ['stock', 'overview', stockCode],
     queryFn: () => stockApi.getOverview(stockCode),
     staleTime: 5 * 60 * 1000,
   })
+  const stockName = stockInfo?.find(s => s.code === pureCode || s.full_code === stockCode)?.name || overview?.name || stockCode
 
   // 获取关联新闻
-  const { data: newsList, isLoading: newsLoading } = useQuery({
+  const { data: newsList, isLoading: newsLoading, isError: newsError, refetch: reloadNews } = useQuery({
     queryKey: ['stock', 'news', stockCode],
     queryFn: () => stockApi.getNews(stockCode, { limit: 200 }), // 获取更多数据，前端分页
     staleTime: 5 * 60 * 1000,
   })
 
-  // 计算排序后的展示新闻（按时间从新到旧）
-  const displayedNews = useMemo(() => {
-    if (!newsList) return []
-    const sorted = [...newsList].sort((a, b) => {
-      const timeA = a.publish_time ? new Date(a.publish_time).getTime() : 0
-      const timeB = b.publish_time ? new Date(b.publish_time).getTime() : 0
-      return timeB - timeA // 降序排列（最新的在前）
-    })
-    return sorted.slice(0, newsDisplayCount)
-  }, [newsList, newsDisplayCount])
-
-  // 是否还有更多新闻
-  const hasMoreNews = (newsList?.length || 0) > newsDisplayCount
-  
   // 是否有历史新闻数据
   const hasHistoryNews = newsList && newsList.length > 0
 
-  // 获取新闻卡片样式（根据情感分数）
-  const getNewsCardStyle = (sentiment: number | null) => {
-    const baseStyle = "flex cursor-pointer flex-col border-x-0 border-t-0 bg-transparent shadow-none"
-    if (sentiment != null && sentiment > 0.1) return `${baseStyle} border-l-2 border-l-[var(--fh-up)]`
-    if (sentiment != null && sentiment < -0.1) return `${baseStyle} border-l-2 border-l-[var(--fh-down)]`
-    return baseStyle
-  }
-
   // 获取情感趋势
-  const { data: sentimentTrend, isLoading: trendLoading } = useQuery({
+  const { data: sentimentTrend, isLoading: trendLoading, isError: trendError, refetch: reloadTrend } = useQuery({
     queryKey: ['stock', 'sentiment-trend', stockCode],
     queryFn: () => stockApi.getSentimentTrend(stockCode, 30),
     staleTime: 5 * 60 * 1000,
@@ -395,7 +370,7 @@ export default function StockAnalysisPage() {
   })
 
   // 获取K线数据 - 支持多周期和复权类型
-  const { data: klineData, isLoading: klineLoading, refetch: refetchKline } = useQuery({
+  const { data: klineData, isLoading: klineLoading, isFetching: klineFetching, isError: klineError, refetch: refetchKline } = useQuery({
     queryKey: ['stock', 'kline', stockCode, klinePeriod, currentPeriodConfig.limit, klineAdjust],
     queryFn: async () => {
       const actualAdjust = klinePeriod === 'daily' ? klineAdjust : ''
@@ -419,6 +394,42 @@ export default function StockAnalysisPage() {
     staleTime: 0, // 禁用缓存，每次都重新获取以避免混乱
     gcTime: 0, // 立即丢弃缓存 (React Query v5: cacheTime改名为gcTime)
   })
+
+  const daily = klinePeriod === 'daily'
+  const bars = useMemo(() => prepareBars(klineData ?? [], !daily), [klineData, daily])
+  const latest = bars[bars.length - 1]
+  const { amount, percent } = lastChange(bars, daily)
+  const direction = percent ?? amount ?? 0
+  const { markers, reports, byDay } = useMemo(() => linkReports(bars, newsList ?? []), [bars, newsList])
+  const selectedDay = selection?.day
+  const selectedTrend = sentimentTrend?.find(point => point.date === selectedDay)
+  const chartFocus = useMemo(() => {
+    if (!selection) return
+    const indices = byDay.get(selection.day)
+    const dataIndex = indices?.find(index => bars[index].timestamp === selection.timestamp)
+      ?? markers.find(marker => marker.day === selection.day)?.dataIndex
+      ?? indices?.[indices.length - 1]
+    return dataIndex == null ? undefined : { dataIndex, locate: selection.locate }
+  }, [selection, byDay, bars, markers])
+  const filteredReports = selectedDay ? reports.filter(report => report.day === selectedDay) : reports
+  const displayedNews = filteredReports.slice(0, newsDisplayCount)
+  const hasMoreNews = filteredReports.length > newsDisplayCount
+
+  useEffect(() => {
+    setSelection(null)
+    setNewsDisplayCount(12)
+  }, [stockCode, klinePeriod, klineAdjust])
+
+  const selectDay = (day: string, dataIndex?: number, locate = false) => {
+    setSelection({ day, timestamp: dataIndex == null ? undefined : bars[dataIndex]?.timestamp, locate })
+    setNewsExpanded(true)
+    setNewsDisplayCount(12)
+    if (locate) document.getElementById('kline')?.scrollIntoView({ block: 'start' })
+  }
+  const clearDay = () => {
+    setSelection(null)
+    setNewsDisplayCount(12)
+  }
 
   // 辩论 Mutation（非流式备用）
   const debateMutation = useMutation({
@@ -1029,6 +1040,7 @@ export default function StockAnalysisPage() {
         // 强制刷新新闻列表（忽略缓存）
         queryClient.resetQueries({ queryKey: ['stock', 'news', stockCode] })
         queryClient.resetQueries({ queryKey: ['stock', 'overview', stockCode] })
+        queryClient.invalidateQueries({ queryKey: ['stock', 'sentiment-trend', stockCode] })
         // 立即重新获取
         queryClient.refetchQueries({ queryKey: ['stock', 'news', stockCode], type: 'all' })
         queryClient.refetchQueries({ queryKey: ['stock', 'overview', stockCode], type: 'all' })
@@ -1118,7 +1130,7 @@ export default function StockAnalysisPage() {
   }
 
   const handleStopCrawl = async () => {
-    if (window.confirm(t.stockDetail.stopCrawlConfirm)) {
+    if (await confirmAction(t.stockDetail.stopCrawlConfirm, 'stop')) {
       try {
         // 调用后端 API 取消任务
         const result = await stockApi.cancelTargetedCrawl(stockCode)
@@ -1143,6 +1155,8 @@ export default function StockAnalysisPage() {
     onSuccess: (data) => {
       if (data.success) {
         toast.success(`${t.stockDetail.newsCleared} ${data.deleted_count || 0} ${t.stockDetail.newsItems}`)
+        clearDay()
+        queryClient.resetQueries({ queryKey: ['stock', 'sentiment-trend', stockCode] })
         // 强制刷新新闻列表
         queryClient.resetQueries({ queryKey: ['stock', 'news', stockCode] })
         queryClient.resetQueries({ queryKey: ['stock', 'overview', stockCode] })
@@ -1157,29 +1171,10 @@ export default function StockAnalysisPage() {
     },
   })
 
-  const handleClearNews = () => {
-    if (window.confirm(`${t.stockDetail.clearNewsConfirm}${stockName}${t.stockDetail.clearNewsConfirmEnd}`)) {
+  const handleClearNews = async () => {
+    if (await confirmAction(`${t.stockDetail.clearNewsConfirm}${stockName}${t.stockDetail.clearNewsConfirmEnd}`, 'clear')) {
       clearNewsMutation.mutate()
     }
-  }
-
-  // 情感趋势指示器
-  const getTrendIcon = (trend: string) => {
-    switch (trend) {
-      case 'up':
-        return <TrendingUp className="w-5 h-5 text-emerald-500" />
-      case 'down':
-        return <TrendingDown className="w-5 h-5 text-rose-500" />
-      default:
-        return <Minus className="w-5 h-5 text-gray-500" />
-    }
-  }
-
-  const getSentimentColor = (score: number | null) => {
-    if (score === null) return 'gray'
-    if (score > 0.1) return 'emerald'
-    if (score < -0.1) return 'rose'
-    return 'amber'
   }
 
   const getSentimentLabel = (score: number | null) => {
@@ -1236,34 +1231,19 @@ export default function StockAnalysisPage() {
   }
 
   return (
-    <div className="mx-auto min-h-full max-w-[1600px] bg-[var(--fh-bg)] px-6 py-6 text-[var(--fh-text)] sm:px-8">
+    <div className="mx-auto min-h-full min-w-0 max-w-[1320px] bg-[var(--fh-bg)] px-[clamp(14px,4cqw,52px)] py-5 text-[var(--fh-text)]">
       {/* 顶部标题区 */}
-      <div className="sticky top-0 z-40 -mt-6 flex flex-wrap items-end justify-between gap-4 border-b border-[var(--fh-border)] bg-[var(--fh-bg)] pb-4 pt-6">
-        <div>
-          <div className="flex items-center gap-3">
-            <h1 className="font-editorial text-2xl font-semibold tracking-tight text-[var(--fh-text)]">
-              {stockName}
-            </h1>
-            <Badge
-              variant="outline"
-              className="font-mono-num border-[var(--fh-border)] bg-[var(--fh-surface)] px-2 py-0.5 text-xs font-semibold text-[var(--fh-text)]"
-            >
-              {stockCode}
-            </Badge>
-          </div>
-          <p className="mt-1 flex items-center gap-1.5 text-xs text-[var(--fh-text-secondary)]">
-            <Activity className="h-3.5 w-3.5" />
-            {t.stockDetail.title}
-          </p>
-        </div>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h1 className="font-editorial text-xl font-semibold tracking-tight">{zh ? '个股分析' : 'Stock analysis'}</h1>
 
-        <div className="flex items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            onClick={() => setCopilotOpen(v => !v)}
+            onClick={toggleDebate}
+            title={zh ? '智能体辩论' : 'Agent debate'}
             aria-label={lang === 'zh' ? '智能体辩论' : 'Agent debate'}
-            aria-expanded={copilotOpen}
-            className={copilotOpen
+            aria-expanded={debateVisible}
+            className={debateVisible
               ? 'relative inline-flex h-9 w-9 items-center justify-center rounded-lg border border-[var(--fh-accent-border)] bg-[var(--fh-accent-soft)] text-[var(--fh-accent)] focus:outline-none'
               : 'relative inline-flex h-9 w-9 items-center justify-center rounded-lg border border-[var(--fh-border)] bg-[var(--fh-surface)] text-[var(--fh-text-secondary)] transition-colors hover:bg-[var(--fh-surface-hover)] hover:text-[var(--fh-text)] focus:outline-none'}
           >
@@ -1295,11 +1275,10 @@ export default function StockAnalysisPage() {
         </div>
       </div>
 
-      <div className="mt-6 grid items-start gap-6">
-        <div className="min-w-0 space-y-6">
+      <div className="mt-6 flex min-w-0 flex-col gap-6">
       {/* 知识图谱卡片 */}
       {showKnowledgeGraph && knowledgeGraph && knowledgeGraph.graph_exists && (
-        <Card className="border-[var(--fh-accent-border)]">
+        <Card className="order-last min-w-0 border-[var(--fh-border)] [overflow-wrap:anywhere]">
           <CardHeader>
             <div className="flex items-start justify-between">
               <div>
@@ -1316,7 +1295,7 @@ export default function StockAnalysisPage() {
                 size="sm"
                 onClick={() => refetchKG()}
                 className="h-8 px-2"
-                title="刷新图谱"
+                title={zh ? '刷新图谱' : 'Refresh knowledge graph'}
               >
                 <RefreshCw className={`h-3.5 w-3.5 text-[var(--fh-accent)] ${kgLoading ? 'animate-spin' : ''}`} />
               </Button>
@@ -1326,10 +1305,10 @@ export default function StockAnalysisPage() {
             {/* 名称变体 */}
             {knowledgeGraph.name_variants && knowledgeGraph.name_variants.length > 0 && (
               <div>
-                <p className="text-xs text-gray-500 mb-1">{t.stockDetail.nameVariants}</p>
+                <p className="mb-1 text-xs text-[var(--fh-text-secondary)]">{t.stockDetail.nameVariants}</p>
                 <div className="flex flex-wrap gap-1">
                   {knowledgeGraph.name_variants.map((variant, idx) => (
-                    <Badge key={idx} variant="outline" className="text-xs bg-white">
+                    <Badge key={idx} variant="outline" className="max-w-full bg-[var(--fh-surface)] text-xs text-[var(--fh-text)]">
                       {variant}
                     </Badge>
                   ))}
@@ -1340,7 +1319,7 @@ export default function StockAnalysisPage() {
             {/* 业务线 */}
             {knowledgeGraph.businesses && knowledgeGraph.businesses.length > 0 && (
               <div>
-                <p className="text-xs text-gray-500 mb-1">{t.stockDetail.mainBusiness}</p>
+                <p className="mb-1 text-xs text-[var(--fh-text-secondary)]">{t.stockDetail.mainBusiness}</p>
                 <div className="flex flex-wrap gap-1">
                   {knowledgeGraph.businesses
                     .filter(b => b.status === 'active')
@@ -1349,9 +1328,9 @@ export default function StockAnalysisPage() {
                       <Badge 
                         key={idx} 
                         className={`text-xs ${
-                          business.type === 'new' 
-                            ? 'bg-emerald-100 text-emerald-700' 
-                            : 'bg-blue-100 text-blue-700'
+                          business.type === 'new'
+                            ? 'bg-[var(--fh-down-soft)] text-[var(--fh-down)]'
+                            : 'bg-[var(--fh-accent-soft)] text-[var(--fh-accent)]'
                         }`}
                         title={business.description || business.name}
                       >
@@ -1366,10 +1345,10 @@ export default function StockAnalysisPage() {
             {/* 关联概念 */}
             {knowledgeGraph.concepts && knowledgeGraph.concepts.length > 0 && (
               <div>
-                <p className="text-xs text-gray-500 mb-1">{t.stockDetail.relatedConcepts}</p>
+                <p className="mb-1 text-xs text-[var(--fh-text-secondary)]">{t.stockDetail.relatedConcepts}</p>
                 <div className="flex flex-wrap gap-1">
                   {knowledgeGraph.concepts.slice(0, 6).map((concept, idx) => (
-                    <Badge key={idx} className="text-xs bg-purple-100 text-purple-700">
+                    <Badge key={idx} className="text-xs bg-[var(--fh-accent-soft)] text-[var(--fh-accent)]">
                       {concept}
                     </Badge>
                   ))}
@@ -1380,13 +1359,13 @@ export default function StockAnalysisPage() {
             {/* 检索策略 */}
             {knowledgeGraph.search_queries && knowledgeGraph.search_queries.length > 0 && (
               <div>
-                <p className="text-xs text-gray-500 mb-1">{t.stockDetail.concurrentQueries}（{knowledgeGraph.search_queries.length}{t.stockDetail.queries}）</p>
-                <div className="text-xs text-gray-600 bg-white rounded p-2 max-h-20 overflow-y-auto">
+                <p className="mb-1 text-xs text-[var(--fh-text-secondary)]">{t.stockDetail.concurrentQueries}（{knowledgeGraph.search_queries.length}{t.stockDetail.items}）</p>
+                <div className="max-h-20 overflow-y-auto rounded bg-[var(--fh-surface)] p-2 text-xs text-[var(--fh-text-secondary)]">
                   {knowledgeGraph.search_queries.slice(0, 3).map((query, idx) => (
                     <div key={idx} className="truncate">• {query}</div>
                   ))}
                   {knowledgeGraph.search_queries.length > 3 && (
-                    <div className="text-gray-400">... 还有 {knowledgeGraph.search_queries.length - 3} 条</div>
+                    <div className="text-[var(--fh-text-secondary)]">… {t.stockDetail.remaining} {knowledgeGraph.search_queries.length - 3} {t.stockDetail.items}</div>
                   )}
                 </div>
               </div>
@@ -1395,228 +1374,87 @@ export default function StockAnalysisPage() {
         </Card>
       )}
 
-      {(overview?.total_news ?? 0) > 0 && (
-        <div className="fh-panel grid grid-cols-2 divide-y divide-[var(--fh-border)] overflow-hidden rounded-xl md:grid-cols-4 md:divide-x md:divide-y-0">
-          <div className="px-5 py-4">
-            <div className="flex items-center justify-between text-[11px] font-medium uppercase tracking-[0.08em] text-[var(--fh-text-secondary)]">
-              <span>{t.stockDetail.relatedNews}</span>
-              <Newspaper className="h-3.5 w-3.5 text-[var(--fh-accent)]" />
-            </div>
-            <div className="font-mono-num mt-2 text-2xl font-semibold text-[var(--fh-text)]">
-              {overview?.total_news || 0}
-            </div>
-            <div className="mt-1 text-[11px] text-[var(--fh-text-secondary)]">
-              {t.stockDetail.analyzed} {overview?.analyzed_news || 0} {t.stockDetail.items}
-            </div>
-          </div>
-
-          <div className="px-5 py-4">
-            <div className="flex items-center justify-between text-[11px] font-medium uppercase tracking-[0.08em] text-[var(--fh-text-secondary)]">
-              <span>{t.stockDetail.overallSentiment}</span>
-              <BarChart3 className="h-3.5 w-3.5 text-[var(--fh-accent)]" />
-            </div>
-            <div
-              className="font-mono-num mt-2 text-2xl font-semibold"
-              style={{
-                color:
-                  overview?.avg_sentiment != null && overview.avg_sentiment > 0.1
-                    ? 'var(--fh-up)'
-                    : overview?.avg_sentiment != null && overview.avg_sentiment < -0.1
-                    ? 'var(--fh-down)'
-                    : 'var(--fh-text)',
-              }}
-            >
-              {overview?.avg_sentiment != null
-                ? (overview.avg_sentiment > 0 ? '+' : '') + overview.avg_sentiment.toFixed(2)
-                : '--'}
-            </div>
-            <div className="mt-1 text-[11px] text-[var(--fh-text-secondary)]">
-              {getSentimentLabel(overview?.avg_sentiment || null)}
-            </div>
-          </div>
-
-          <div className="px-5 py-4">
-            <div className="flex items-center justify-between text-[11px] font-medium uppercase tracking-[0.08em] text-[var(--fh-text-secondary)]">
-              <span>{t.stockDetail.recent7d}</span>
-              {getTrendIcon(overview?.sentiment_trend || 'stable')}
-            </div>
-            <div
-              className="font-mono-num mt-2 text-2xl font-semibold"
-              style={{
-                color:
-                  overview?.recent_sentiment != null && overview.recent_sentiment > 0.1
-                    ? 'var(--fh-up)'
-                    : overview?.recent_sentiment != null && overview.recent_sentiment < -0.1
-                    ? 'var(--fh-down)'
-                    : 'var(--fh-text)',
-              }}
-            >
-              {overview?.recent_sentiment != null
-                ? (overview.recent_sentiment > 0 ? '+' : '') + overview.recent_sentiment.toFixed(2)
-                : '--'}
-            </div>
-            <div className="mt-1 flex items-center gap-1 text-[11px] text-[var(--fh-text-secondary)]">
-              <span>{t.stockDetail.trend}：</span>
-              {overview?.sentiment_trend === 'up' && (
-                <span className="font-medium text-[var(--fh-up)]">{t.stockDetail.up} ↑</span>
-              )}
-              {overview?.sentiment_trend === 'down' && (
-                <span className="font-medium text-[var(--fh-down)]">{t.stockDetail.down} ↓</span>
-              )}
-              {overview?.sentiment_trend === 'stable' && (
-                <span>{t.stockDetail.stable} →</span>
-              )}
-            </div>
-          </div>
-
-          <div className="px-5 py-4">
-            <div className="flex items-center justify-between text-[11px] font-medium uppercase tracking-[0.08em] text-[var(--fh-text-secondary)]">
-              <span>{t.stockDetail.latestNews}</span>
-              <Calendar className="h-3.5 w-3.5 text-[var(--fh-accent)]" />
-            </div>
-            <div className="font-mono-num mt-2.5 text-lg font-semibold text-[var(--fh-text)]">
-              {overview?.last_news_time
-                ? formatRelativeTime(overview.last_news_time, t.time)
-                : t.stockDetail.none}
-            </div>
-            <div className="mt-1 text-[11px] text-[var(--fh-text-secondary)]">最近情报收录</div>
-          </div>
-        </div>
-      )}
-
-          {/* K线图 */}
-          <Card id="kline" className="scroll-mt-20">
-            <CardHeader className="pb-2">
-              <div className="flex items-center justify-between flex-wrap gap-4">
-                <div>
-              <CardTitle className="flex items-center gap-2 text-[var(--fh-text)]">
-                <TrendingUp className="h-4 w-4 text-[var(--fh-accent)]" />
-                    {t.stockDetail.kline}
-              </CardTitle>
-              <CardDescription>
-                    {t.stockDetail.dataSource}：腾讯财经 · {ADJUST_OPTIONS.find(o => o.value === klineAdjust)?.label || t.stockDetail.qfq} · {t.stockDetail.supportZoom}
-              </CardDescription>
+        <section id="kline" aria-label={t.stockDetail.kline} className="min-w-0">
+          <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+            <h2 className="text-lg font-semibold [overflow-wrap:anywhere]">{stockName}</h2>
+            {stockName !== stockCode && <span className="font-mono-num text-xs text-[var(--fh-text-secondary)]">{stockCode}</span>}
+            {latest && (
+              <>
+                <div className="font-mono-num flex flex-wrap items-baseline gap-x-3 text-sm font-semibold"
+                  style={{ color: direction > 0 ? 'var(--fh-up)' : direction < 0 ? 'var(--fh-down)' : 'var(--fh-text)' }}>
+                  <span className="text-xl"><span className="sr-only">{zh ? '最近价' : 'Last price'}</span>¥{latest.close.toFixed(2)}</span>
+                  <span>
+                    {!daily && <span className="mr-1 text-xs font-normal text-[var(--fh-text-secondary)]">{zh ? '较上根' : 'vs prior bar'}</span>}
+                    {amount == null ? '' : signed(amount)} {percent == null ? '—' : `${signed(percent)}%`}
+                  </span>
                 </div>
-                {klineData && klineData.length > 0 && (
-                  <div className="flex items-center gap-4 text-sm">
-                    <div className="flex items-center gap-1">
-                      <span className="text-gray-500">{t.stockDetail.close}：</span>
-                      <span className={`font-semibold ${
-                        klineData[klineData.length - 1].change_percent !== undefined &&
-                        klineData[klineData.length - 1].change_percent! >= 0
-                          ? 'text-rose-600'
-                          : 'text-emerald-600'
-                      }`}>
-                        ¥{klineData[klineData.length - 1].close.toFixed(2)}
-                      </span>
-                    </div>
-                    {klineData[klineData.length - 1].change_percent !== undefined && (
-                      <div className="flex items-center gap-1">
-                        <span className="text-gray-500">{t.stockDetail.change}：</span>
-                        <Badge className={
-                          klineData[klineData.length - 1].change_percent! >= 0
-                            ? 'bg-rose-100 text-rose-700'
-                            : 'bg-emerald-100 text-emerald-700'
-                        }>
-                          {klineData[klineData.length - 1].change_percent! >= 0 ? '+' : ''}
-                          {klineData[klineData.length - 1].change_percent!.toFixed(2)}%
-                        </Badge>
-                      </div>
-                    )}
-                    {klineData[klineData.length - 1].turnover !== undefined && (
-                      <div className="flex items-center gap-1">
-                        <span className="text-gray-500">{t.stockDetail.volume}：</span>
-                        <span className="font-medium">
-                          {(klineData[klineData.length - 1].turnover! / 100000000).toFixed(2)}{t.stockDetail.billion}
-                        </span>
-                      </div>
-                    )}
-                  </div>
-                )}
-              </div>
-              {/* 周期和复权选择器 */}
-              <div className="flex items-center gap-1 mt-3 pt-3 border-t border-gray-100 flex-wrap">
-                <span className="text-sm text-gray-500 mr-2">{t.stockDetail.period}：</span>
-                {PERIOD_OPTIONS.map((option) => (
-                  <Button
-                    key={option.value}
-                    variant={klinePeriod === option.value ? 'default' : 'ghost'}
-                    size="sm"
-                    onClick={() => setKlinePeriod(option.value)}
-                    className={`h-7 px-3 text-xs rounded-md ${
-                      klinePeriod === option.value
-                        ? 'bg-[var(--fh-ink-panel)] text-[var(--fh-ink-panel-text)] hover:opacity-90'
-                        : 'text-[var(--fh-text-secondary)] hover:bg-[var(--fh-surface-muted)] hover:text-[var(--fh-text)]'
-                    }`}
-                  >
-                    {option.label}
-                  </Button>
-                ))}
-                
-                {/* 复权类型选择器（仅日线有效） */}
-                {klinePeriod === 'daily' && (
-                  <>
-                    <span className="text-gray-300 mx-2">|</span>
-                    <span className="text-sm text-gray-500 mr-2" title="前复权可消除分红送股产生的缺口，保持K线连续性">
-                      {t.stockDetail.adjust}：
-                    </span>
-                    {ADJUST_OPTIONS.map((option) => (
-                      <Button
-                        key={option.value}
-                        variant={klineAdjust === option.value ? 'default' : 'ghost'}
-                        size="sm"
-                        onClick={() => setKlineAdjust(option.value)}
-                        title={option.tip}
-                        className={`h-7 px-3 text-xs rounded-md ${
-                          klineAdjust === option.value
-                            ? 'border border-[var(--fh-accent-border)] bg-[var(--fh-accent-soft)] text-[var(--fh-accent)] hover:bg-[var(--fh-accent-soft)]'
-                            : 'text-[var(--fh-text-secondary)] hover:bg-[var(--fh-surface-muted)] hover:text-[var(--fh-text)]'
-                        }`}
-                      >
-                        {option.label}
-                        {option.value === 'qfq' && <span className="ml-1 text-[10px] opacity-70">{t.stockDetail.recommendLabel || 'Recommend'}</span>}
-                      </Button>
-                    ))}
-                  </>
-                )}
-                
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => refetchKline()}
-                  disabled={klineLoading}
-                  className="h-7 px-2 ml-2"
-                >
-                  <RefreshCw className={`w-3.5 h-3.5 ${klineLoading ? 'animate-spin' : ''}`} />
-                </Button>
-              </div>
-            </CardHeader>
-            <CardContent>
-              {klineLoading ? (
-                <div className="h-[550px] flex items-center justify-center">
-                  <Loader2 className="w-8 h-8 animate-spin text-blue-500" />
-                </div>
-              ) : klineData && klineData.length > 0 ? (
-                <KLineChart
-                  data={klineData}
-                  height={550}
-                  showVolume={true}
-                  showMA={klinePeriod === 'daily'}
-                  showMACD={false}
-                  period={klinePeriod}
-                />
-              ) : (
-                <div className="h-[550px] flex flex-col items-center justify-center text-gray-500">
-                  <BarChart3 className="w-12 h-12 opacity-50 mb-3" />
-                  <p>{t.stockDetail.noKline}</p>
-                  <p className="text-sm mt-1">{t.stockDetail.checkCode}</p>
+                <span className="text-xs tabular-nums text-[var(--fh-text-secondary)]">
+                  {zh ? '成交量' : 'Volume'} {latest.volume.toLocaleString(zh ? 'zh-CN' : 'en-US')} {zh ? '手' : 'lots'}
+                </span>
+                <span className="text-xs tabular-nums text-[var(--fh-text-secondary)]">
+                  {zh ? '数据截至' : 'As of'} {daily ? latest.date.slice(0, 10) : `${latest.date} UTC+8`}
+                </span>
+              </>
+            )}
+          </div>
+          <div className="my-2 flex flex-wrap items-center gap-x-1 gap-y-1 text-xs text-[var(--fh-text-secondary)]">
+            {PERIOD_OPTIONS.map(option => (
+              <button key={option.value} type="button" aria-pressed={option.value === klinePeriod}
+                onClick={() => setKlinePeriod(option.value)}
+                className="h-8 rounded-md px-2 hover:bg-[var(--fh-surface-hover)] aria-pressed:bg-[var(--fh-accent-soft)] aria-pressed:font-semibold aria-pressed:text-[var(--fh-accent)]">
+                {option.label}
+              </button>
+            ))}
+            {daily && (
+              <select aria-label={t.stockDetail.adjust} value={klineAdjust} title={ADJUST_OPTIONS.find(o => o.value === klineAdjust)?.tip}
+                onChange={event => setKlineAdjust(event.target.value as KLineAdjust)}
+                className="h-8 max-w-full rounded-md bg-[var(--fh-bg)] px-1">
+                {ADJUST_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+              </select>
+            )}
+            <div className="ml-auto flex items-center gap-1">
+              <button type="button" onClick={() => refetchKline()} disabled={klineFetching}
+                aria-label={zh ? '刷新行情' : 'Refresh chart'} className="rounded-md p-2 hover:bg-[var(--fh-surface-hover)]">
+                <RefreshCw size={14} className={klineFetching ? 'animate-spin' : ''} />
+              </button>
+              <button type="button" onClick={() => setChartExpanded(v => !v)} aria-pressed={chartExpanded}
+                disabled={!latest} className="inline-flex items-center gap-1.5 rounded-md p-2 hover:bg-[var(--fh-surface-hover)] disabled:opacity-50">
+                {chartExpanded ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
+                {chartExpanded ? (zh ? '还原' : 'Restore') : (zh ? '放大' : 'Enlarge')}
+              </button>
+            </div>
+          </div>
+          {klineError && latest && <p role="alert" className="text-xs text-[var(--fh-danger)]">{zh ? '刷新失败，图表为上次读取的行情。' : 'Refresh failed. Showing previous prices.'}</p>}
+          {klineLoading ? (
+            <div role="status" className="flex h-72 items-center justify-center gap-2 text-sm text-[var(--fh-text-secondary)]">
+              <Loader2 className="h-4 w-4 animate-spin" />{zh ? '正在加载行情' : 'Loading prices'}
+            </div>
+          ) : latest ? (
+            <>
+              <KLineChart data={bars} height={chartExpanded ? 'max(510px, 70dvh)' : 'clamp(295px, 44cqw, 440px)'}
+                showMA={daily} period={klinePeriod} expanded={chartExpanded} markers={markers} focus={chartFocus}
+                onMarkerClick={({ day, dataIndex }) => selectDay(day, dataIndex)} />
+              {!newsLoading && !newsError && (
+                <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-[var(--fh-text-secondary)]">
+                  {markers.length > 0 ? (
+                    <>
+                      <span className="h-2 w-2 rounded-full bg-[var(--fh-accent)]" />
+                      {daily ? (zh ? '当日报道' : 'Reports by date') : (zh ? '当日报道 · 按同日最近 K 线定位' : 'Reports · nearest bar on the same day')}
+                    </>
+                  ) : (zh ? '当前行情区间暂无匹配报道' : 'No matching reports in this range')}
                 </div>
               )}
-          </CardContent>
-        </Card>
-        </div>
+            </>
+          ) : (
+            <div className="flex h-64 flex-col items-center justify-center gap-2 text-sm text-[var(--fh-text-secondary)]">
+              <BarChart3 className="h-8 w-8 opacity-50" />
+              <p>{klineError ? (zh ? '行情读取失败' : 'Could not load prices') : t.stockDetail.noKline}</p>
+              <button onClick={() => refetchKline()} className="text-[var(--fh-accent)]">{zh ? '重试' : 'Retry'}</button>
+            </div>
+          )}
+        </section>
 
-        <aside className={`fixed bottom-2 right-2 top-2 z-50 ${drawerWide ? 'w-[min(880px,96vw)]' : 'w-[520px] max-w-[92vw]'} transition-[transform,width] duration-300 ease-out ${copilotOpen ? 'translate-x-0' : 'pointer-events-none translate-x-[calc(100%_+_40px)]'}`} aria-label="智能体辩论" aria-hidden={!copilotOpen}>
+        <ResearchPanel title={lang === 'zh' ? '智能体辩论' : 'Agent debate'} open={debateVisible} onClose={toggleDebate} wide={drawerWide}>
       {/* Bull vs Bear 辩论对话框 */}
         <div className="flex h-full flex-col overflow-hidden rounded-2xl border border-[var(--fh-border)] bg-[var(--fh-surface)] shadow-[0_8px_32px_-12px_rgba(15,23,42,0.22)]">
           {/* 对话框头部：小图标+标题（左） / 面板控制组（右） */}
@@ -1647,7 +1485,7 @@ export default function StockAnalysisPage() {
               </button>
               <button
                 type="button"
-                onClick={() => setCopilotOpen(false)}
+                onClick={toggleDebate}
                 aria-label={lang === 'zh' ? '收起智能体面板' : 'Collapse agent panel'}
                 className="inline-flex h-7 w-7 items-center justify-center rounded-md text-[var(--fh-text-secondary)] transition-colors hover:bg-[var(--fh-surface-hover)] hover:text-[var(--fh-text)] focus:outline-none"
               >
@@ -1743,7 +1581,7 @@ export default function StockAnalysisPage() {
 
               {/* 并行模式 - 分栏显示 */}
               {debateMode === 'parallel' && (
-                <div className="grid grid-cols-1 gap-4">
+                <div className="fh-debate-pair">
                   {/* 看多观点 - 流式 */}
                   <Card className={`bg-white/90 border-l-4 border-l-emerald-500 ${activeAgent === 'BullResearcher' ? 'ring-2 ring-emerald-400' : ''}`}>
                     <CardHeader className="pb-3">
@@ -1788,7 +1626,7 @@ export default function StockAnalysisPage() {
                             <Button
                               variant="ghost"
                               size="sm"
-                              onClick={handleStartDebate}
+                              onClick={() => handleStartDebate()}
                               disabled={isStreaming}
                               className="h-8 px-2"
                               title={t.stockDetail.regenerate}
@@ -1860,7 +1698,7 @@ export default function StockAnalysisPage() {
                             <Button
                               variant="ghost"
                               size="sm"
-                              onClick={handleStartDebate}
+                              onClick={() => handleStartDebate()}
                               disabled={isStreaming}
                               className="h-8 px-2"
                               title={t.stockDetail.regenerate}
@@ -1932,7 +1770,7 @@ export default function StockAnalysisPage() {
                             <Button
                               variant="ghost"
                               size="sm"
-                              onClick={handleStartDebate}
+                              onClick={() => handleStartDebate()}
                               disabled={isStreaming}
                               className="h-8 px-2"
                               title={t.stockDetail.regenerate}
@@ -2058,7 +1896,7 @@ export default function StockAnalysisPage() {
 
               {/* 并行分析结果 */}
               {debateMode === 'parallel' && (debateResult.mode === 'parallel' || !debateResult.mode) && (
-                <div className="grid grid-cols-1 gap-4">
+                <div className="fh-debate-pair">
                   {/* 看多观点 */}
                   <Card className="bg-white/90 border-l-4 border-l-emerald-500">
                     <CardHeader className="pb-3">
@@ -2101,7 +1939,7 @@ export default function StockAnalysisPage() {
                           <Button
                             variant="ghost"
                             size="sm"
-                            onClick={handleStartDebate}
+                            onClick={() => handleStartDebate()}
                             className="h-8 px-2"
                             title={t.stockDetail.regenerate}
                           >
@@ -2161,7 +1999,7 @@ export default function StockAnalysisPage() {
                           <Button
                             variant="ghost"
                             size="sm"
-                            onClick={handleStartDebate}
+                            onClick={() => handleStartDebate()}
                             className="h-8 px-2"
                             title={t.stockDetail.regenerate}
                           >
@@ -2245,7 +2083,7 @@ export default function StockAnalysisPage() {
                           <Button
                             variant="ghost"
                             size="sm"
-                            onClick={handleStartDebate}
+                            onClick={() => handleStartDebate()}
                             className="h-8 px-2"
                             title={t.stockDetail.regenerate}
                           >
@@ -2376,43 +2214,35 @@ export default function StockAnalysisPage() {
             )}
           </div>
         </div>
-        </aside>
+        </ResearchPanel>
         <div className="min-w-0 space-y-6">
-      {/* 关联新闻 */}
-      <Card className="bg-white/90">
-          <CardHeader>
-            <div className="flex items-start justify-between">
-              <div className="flex-1">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <CardTitle className="flex items-center gap-2">
-                      <Newspaper className="w-5 h-5 text-blue-500" />
-                      {t.stockDetail.news}
-                    </CardTitle>
-                    <CardDescription className="mt-1.5">
-                      {t.stockDetail.newsContain} {stockCode} {t.stockDetail.newsTotal} {newsList && `（${t.stockDetail.newsTotal}${newsList.length}${t.stockDetail.items}）`}
-                    </CardDescription>
-                  </div>
-                  {/* 展开/折叠按钮 */}
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => {
-                      setNewsExpanded(!newsExpanded)
-                      if (newsExpanded) {
-                        // 折叠时重置为12条
-                        setNewsDisplayCount(12)
-                      }
-                    }}
-                    className="gap-2"
-                  >
-                    <ChevronDown className={`w-4 h-4 transition-transform ${newsExpanded ? '' : 'rotate-180'}`} />
-                    {newsExpanded ? t.stockDetail.fold : t.stockDetail.expand}
-                  </Button>
-                </div>
+          {/* 关联新闻 */}
+          <section aria-label={t.stockDetail.news}>
+            {selectedDay && (
+              <div aria-live="polite" className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-1 rounded-md bg-[var(--fh-accent-soft)] px-3 py-2 text-xs">
+                <strong className="font-mono-num text-[var(--fh-accent)]">{chartFocus ? bars[chartFocus.dataIndex].date : selectedDay}</strong>
+                {!chartFocus && <span>{zh ? '当前区间无当日 K 线' : 'No bar for this day in range'}</span>}
+                {chartFocus && <span>{t.stockDetail.close} ¥{bars[chartFocus.dataIndex].close.toFixed(2)}</span>}
+                {!trendLoading && (selectedTrend
+                  ? <span>{t.stockDetail.avgSentiment} {signed(selectedTrend.avg_sentiment)}</span>
+                  : <span>{zh ? '当日暂无情感数据' : 'No sentiment data for this day'}</span>)}
+                <button type="button" onClick={clearDay} className="ml-auto inline-flex items-center gap-1 py-1.5 text-[var(--fh-accent)]">
+                  <X size={13} />{zh ? '清除选中日' : 'Clear date'}
+                </button>
+              </div>
+            )}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="font-semibold">{selectedDay ? (zh ? '当日报道' : 'Reports for the day') : t.stockDetail.news}</h2>
+                {newsList && <span className="font-mono-num text-xs text-[var(--fh-text-secondary)]">{filteredReports.length}</span>}
+                <button type="button" aria-expanded={newsExpanded} aria-label={newsExpanded ? t.stockDetail.fold : t.stockDetail.expand}
+                  onClick={() => { setNewsExpanded(!newsExpanded); setNewsDisplayCount(12) }}
+                  className="rounded-md p-2 hover:bg-[var(--fh-surface-hover)]">
+                  <ChevronDown className={`h-4 w-4 transition-transform ${newsExpanded ? '' : '-rotate-90'}`} />
+                </button>
               </div>
               {/* 定向爬取按钮组 */}
-              <div className="flex items-center gap-2">
+              <div className="flex min-w-0 flex-wrap items-center gap-1 text-[var(--fh-text-secondary)] [&_button]:max-w-full [&_button]:px-2 [&_button]:text-xs">
                 {/* 一键清除按钮 - 仅在有新闻时显示 */}
                 {hasHistoryNews && (
                   <Button
@@ -2420,31 +2250,31 @@ export default function StockAnalysisPage() {
                     size="sm"
                     onClick={handleClearNews}
                     disabled={clearNewsMutation.isPending || crawlTask.status === 'running' || crawlTask.status === 'pending'}
-                    className="gap-2 text-rose-600 hover:text-rose-700 hover:bg-rose-50"
-                    title="清除该股票的所有新闻"
+                    className="gap-1 hover:bg-[var(--fh-up-soft)] hover:text-[var(--fh-danger)]"
+                    title={zh ? '清除该股票的所有新闻' : 'Clear all reports for this stock'}
                   >
                     {clearNewsMutation.isPending ? (
                       <>
                         <Loader2 className="w-4 h-4 animate-spin" />
-                        <span>清除中...</span>
+                        <span>{t.stockDetail.clearing}</span>
                       </>
                     ) : (
                       <>
                         <Trash2 className="w-4 h-4" />
-                        <span>{t.stockDetail.clearData}</span>
+                        <span>{selectedDay ? (zh ? '清除全部新闻' : 'Clear all reports') : t.stockDetail.clearData}</span>
                       </>
                     )}
                   </Button>
                 )}
                 
                 {crawlTask.status === 'completed' && (
-                  <span className="flex items-center gap-1 text-xs text-emerald-600">
+                  <span className="flex items-center gap-1 text-xs text-[var(--fh-success)]">
                     <CheckCircle2 className="w-3.5 h-3.5" />
                     {t.stockDetail.crawlComplete}
                   </span>
                 )}
                 {crawlTask.status === 'failed' && (
-                  <span className="flex items-center gap-1 text-xs text-rose-600">
+                  <span className="flex items-center gap-1 text-xs text-[var(--fh-danger)]">
                     <AlertCircle className="w-3.5 h-3.5" />
                     {t.stockDetail.crawlFailed}
                   </span>
@@ -2455,12 +2285,12 @@ export default function StockAnalysisPage() {
                       variant="outline"
                       size="sm"
                       disabled
-                      className="gap-2"
+                      className="h-auto whitespace-normal gap-2 py-2 [overflow-wrap:anywhere]"
                     >
                       <Loader2 className="w-4 h-4 animate-spin" />
                       <span>{t.stockDetail.crawling}</span>
                       {crawlTask.progress && (
-                        <span className="text-xs text-gray-500">
+                        <span className="text-xs text-[var(--fh-text-secondary)]">
                           {crawlTask.progress.message || `${crawlTask.progress.current}%`}
                         </span>
                       )}
@@ -2469,7 +2299,7 @@ export default function StockAnalysisPage() {
                       variant="ghost"
                       size="sm"
                       onClick={handleStopCrawl}
-                      className="gap-2 text-rose-600 hover:text-rose-700 hover:bg-rose-50"
+                      className="gap-2 text-[var(--fh-danger)] hover:bg-[var(--fh-up-soft)]"
                     >
                       <StopCircle className="w-4 h-4" />
                       <span>{t.stockDetail.stop}</span>
@@ -2481,7 +2311,7 @@ export default function StockAnalysisPage() {
                     size="sm"
                     onClick={handleStartCrawl}
                     disabled={targetedCrawlMutation.isPending}
-                    className="gap-2"
+                    className="gap-2 border-[var(--fh-border)] bg-transparent text-[var(--fh-accent)] hover:bg-[var(--fh-accent-soft)]"
                   >
                     <Download className="w-4 h-4" />
                     {hasHistoryNews ? t.stockDetail.updateCrawl : t.stockDetail.targetCrawl}
@@ -2489,82 +2319,45 @@ export default function StockAnalysisPage() {
                 )}
               </div>
             </div>
-          </CardHeader>
-          <CardContent>
-            {newsLoading ? (
+            {newsError && (
+              <p role="alert" className="py-2 text-sm text-[var(--fh-danger)]">
+                {zh ? '关联报道读取失败' : 'Could not load related news'}
+                {newsList && (zh ? '，显示上次结果' : '. Showing previous articles')}
+                <button onClick={() => reloadNews()} className="ml-3 text-[var(--fh-accent)]">{zh ? '重试' : 'Retry'}</button>
+              </p>
+            )}
+            {newsError && !newsList ? null : newsLoading ? (
               <div className="flex items-center justify-center py-12">
-                <Loader2 className="w-8 h-8 animate-spin text-blue-500" />
+                <Loader2 className="h-6 w-6 animate-spin text-[var(--fh-accent)]" />
               </div>
-            ) : newsList && newsList.length > 0 ? (
+            ) : filteredReports.length > 0 ? (
               newsExpanded ? (
-                <div className="fh-cq space-y-4">
-                  {/* 卡片按内容区宽度分列，抽屉挤占时自动减列 */}
-                  <div className="fh-news-grid">
-                  {displayedNews.map((news) => (
-                    <Card
-                      key={news.id}
-                      className={getNewsCardStyle(news.sentiment_score)}
-                      onClick={() => {
-                        setSelectedNewsId(news.id)
-                        setDrawerOpen(true)
-                      }}
-                    >
-                      <CardHeader className="pb-2 flex-shrink-0">
-                        <CardTitle className="text-sm leading-tight font-semibold text-gray-900 line-clamp-2 min-h-[40px]">
-                          {news.title}
-                        </CardTitle>
-                        <div className="flex items-center gap-2 text-xs text-gray-500 mt-1">
-                          <Calendar className="w-3 h-3" />
-                          <span>{news.publish_time ? formatRelativeTime(news.publish_time, t.time) : t.stockDetail.unknown}</span>
-                          <span>•</span>
-                          <span>{news.source}</span>
-                        </div>
-                      </CardHeader>
-                      
-                      <CardContent className="flex-1 flex flex-col pb-3 pt-1 overflow-hidden">
-                        <p 
-                          className="text-sm text-gray-600 leading-relaxed flex-1"
-                          style={{
-                            display: '-webkit-box',
-                            WebkitLineClamp: 3,
-                            WebkitBoxOrient: 'vertical',
-                            overflow: 'hidden'
-                          }}
-                        >
-                          {news.content}
-                        </p>
-                        
-                        {/* 底部标签区域 */}
-                        <div className="mt-3 flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 border-t border-gray-100 pt-2">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            {news.sentiment_score !== null && (
-                              <Badge 
-                                className={`shrink-0 whitespace-nowrap px-2 py-0.5 text-xs ${
-                                  news.sentiment_score > 0.1 ? 'bg-emerald-100 text-emerald-700 border-emerald-200' :
-                                  news.sentiment_score < -0.1 ? 'bg-rose-100 text-rose-700 border-rose-200' :
-                                  'bg-amber-100 text-amber-700 border-amber-200'
-                                }`}
-                              >
-                                {news.sentiment_score > 0.1 ? `📈 ${t.stockDetail.positive}` : 
-                                 news.sentiment_score < -0.1 ? `📉 ${t.stockDetail.negative}` : `➖ ${t.stockDetail.neutral}`}
-                              </Badge>
-                            )}
-                            {news.has_analysis && (
-                              <Badge variant="outline" className="shrink-0 whitespace-nowrap px-2 py-0.5 text-xs">
-                                {t.stockDetail.analyzed}
-                              </Badge>
-                            )}
-                          </div>
-                          {news.sentiment_score !== null && (
-                            <span className="shrink-0 whitespace-nowrap font-mono-num text-xs text-gray-400">
-                              {news.sentiment_score > 0 ? '+' : ''}{news.sentiment_score.toFixed(2)}
-                            </span>
-                          )}
-                        </div>
-                      </CardContent>
-                    </Card>
+                <div className="divide-y divide-[var(--fh-border)]">
+                  {displayedNews.map(({ news, day, dataIndex, published }) => (
+                    <article key={news.id} className="py-4">
+                      <button type="button" className="group block w-full min-w-0 text-left [overflow-wrap:anywhere]"
+                        onClick={() => { setSelectedNewsId(news.id); setDrawerOpen(true) }}>
+                        <span className="text-sm font-semibold leading-6 group-hover:text-[var(--fh-accent)]">{news.title}</span>
+                        {news.content && <span className="mt-1 line-clamp-2 text-sm leading-relaxed text-[var(--fh-text-secondary)]">{news.content}</span>}
+                      </button>
+                      <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[var(--fh-text-secondary)] [overflow-wrap:anywhere]">
+                        <span>{news.source}</span>
+                        <span className="tabular-nums">{published ?? t.stockDetail.unknown}</span>
+                        {news.sentiment_score != null && (
+                          <span style={{ color: news.sentiment_score > 0.1 ? 'var(--fh-up)' : news.sentiment_score < -0.1 ? 'var(--fh-down)' : undefined }}>
+                            {getSentimentLabel(news.sentiment_score)} {signed(news.sentiment_score)}
+                          </span>
+                        )}
+                        {news.has_analysis && <span>{t.stockDetail.analyzed}</span>}
+                        {day && dataIndex != null && (
+                          <button type="button" className="inline-flex items-center gap-1.5 py-1.5 font-medium text-[var(--fh-accent)] hover:underline"
+                            onClick={() => selectDay(day, dataIndex, true)}>
+                            <Crosshair size={14} />{zh ? '定位 K 线' : 'Locate on chart'}
+                          </button>
+                        )}
+                      </div>
+                    </article>
                   ))}
-                </div>
                 
                   {/* 继续扩展按钮 */}
                   {hasMoreNews && (
@@ -2572,118 +2365,146 @@ export default function StockAnalysisPage() {
                       <Button
                         variant="outline"
                         onClick={() => setNewsDisplayCount(prev => prev + 12)}
-                        className="gap-2 hover:bg-blue-50"
+                        className="gap-2 hover:bg-[var(--fh-surface-hover)]"
                       >
                         <ChevronDown className="w-4 h-4" />
-                        {t.stockDetail.loadMore} ({t.stockDetail.remaining} {(newsList?.length || 0) - newsDisplayCount} {t.stockDetail.items})
+                        {t.stockDetail.loadMore} ({t.stockDetail.remaining} {filteredReports.length - newsDisplayCount} {t.stockDetail.items})
                       </Button>
                     </div>
                   )}
                   
                   {/* 已显示全部提示 */}
-                  {!hasMoreNews && newsList && newsList.length > 12 && (
-                    <div className="text-center pt-4 text-sm text-gray-400">
-                      {t.stockDetail.showAll} {newsList.length} {t.stockDetail.items}
+                  {!hasMoreNews && filteredReports.length > 12 && (
+                    <div className="pt-4 text-center text-sm text-[var(--fh-text-secondary)]">
+                      {t.stockDetail.showAll} {filteredReports.length} {t.stockDetail.items}
                     </div>
                   )}
                 </div>
               ) : (
-                <div className="text-center py-8 text-gray-500">
+                <div className="py-8 text-center text-[var(--fh-text-secondary)]">
                   <p className="text-sm">{t.stockDetail.newsFolded}</p>
                 </div>
               )
+            ) : selectedDay ? (
+              <p className="py-6 text-sm text-[var(--fh-text-secondary)]">{zh ? '已加载的报道中没有当日新闻' : 'No reports for this day among loaded articles'}</p>
             ) : (
-              <div className="text-center py-12 text-gray-500">
+              <div className="py-12 text-center text-[var(--fh-text-secondary)]">
                 <Newspaper className="w-12 h-12 mx-auto opacity-50 mb-3" />
                 <p>{t.stockDetail.noRelatedNews}</p>
                 <p className="text-sm mt-1">{t.stockDetail.clickCrawl}</p>
-                </div>
-              )}
-            </CardContent>
-          </Card>
+              </div>
+            )}
+          </section>
 
           {/* 情感趋势图 */}
-          <Card className="bg-white/90">
-            <CardHeader>
-              <CardTitle className="flex items-center gap-2">
-                <MessageSquare className="w-5 h-5 text-purple-500" />
-                {t.stockDetail.sentimentTrend}
-              </CardTitle>
-              <CardDescription>
-                {t.stockDetail.sentimentDesc}
-              </CardDescription>
-            </CardHeader>
-            <CardContent>
-              {trendLoading ? (
-                <div className="h-64 flex items-center justify-center">
-                  <Loader2 className="w-8 h-8 animate-spin text-purple-500" />
+          <section className="min-w-0 border-t border-[var(--fh-border)] pt-5 text-xs">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-base font-semibold">{t.stockDetail.sentimentTrend}</h2>
+              <span className="text-[var(--fh-text-secondary)]">{t.stockDetail.sentimentDesc}</span>
+              {selectedDay && (
+                <button type="button" onClick={clearDay} aria-label={zh ? '清除情感趋势选中日' : 'Clear sentiment date'}
+                  className="inline-flex items-center gap-2 rounded-md bg-[var(--fh-accent-soft)] px-2 py-1.5 text-[var(--fh-accent)]">
+                  {selectedDay} · {selectedTrend ? signed(selectedTrend.avg_sentiment) : t.stockDetail.none} <X size={13} />
+                </button>
+              )}
+            </div>
+            {overview && overview.total_news > 0 && (
+              <div className="mb-4 flex flex-wrap gap-x-4 gap-y-2 text-[var(--fh-text-secondary)]">
+                <span>{t.stockDetail.relatedNews} {overview.total_news} · {t.stockDetail.analyzed} {overview.analyzed_news}</span>
+                <span>{t.stockDetail.overallSentiment} {overview.avg_sentiment == null ? '—' : signed(overview.avg_sentiment)}</span>
+                <span>{t.stockDetail.recent7d} {overview.recent_sentiment == null ? '—' : `${signed(overview.recent_sentiment)} · ${t.stockDetail[overview.sentiment_trend]}`}</span>
+                {overview.last_news_time && <span>{t.stockDetail.latestNews} {marketTime(overview.last_news_time) ?? t.stockDetail.unknown}</span>}
+              </div>
+            )}
+              {trendError && (
+                <p role="alert" className="py-2 text-[var(--fh-danger)]">
+                  {zh ? '情感趋势读取失败' : 'Could not load sentiment'}
+                  {sentimentTrend && (zh ? '，显示上次结果' : '. Showing previous data')}
+                  <button onClick={() => reloadTrend()} className="ml-3 text-[var(--fh-accent)]">{zh ? '重试' : 'Retry'}</button>
+                </p>
+              )}
+              {trendError && !sentimentTrend ? null : trendLoading ? (
+                <div className="flex h-40 items-center justify-center">
+                  <Loader2 className="h-6 w-6 animate-spin text-[var(--fh-accent)]" />
                 </div>
               ) : sentimentTrend && sentimentTrend.length > 0 ? (
-                <ResponsiveContainer width="100%" height={300}>
-                  <ComposedChart data={sentimentTrend}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
+                <ResponsiveContainer width="100%" height={245} minWidth={0}>
+                  <ComposedChart data={sentimentTrend} className="cursor-pointer"
+                    onClick={state => {
+                      const day = state?.activeLabel
+                      if (typeof day === 'string' && sentimentTrend.some(point => point.date === day)) {
+                        selectDay(day, undefined, true)
+                      }
+                    }}>
+                    <CartesianGrid strokeDasharray="3 3" stroke="var(--fh-grid)" />
                     <XAxis 
                       dataKey="date" 
+                      stroke="var(--fh-axis-text)"
                       tick={{ fontSize: 10 }}
                       tickFormatter={(value) => value.slice(5)}
                     />
                     <YAxis 
                       yAxisId="left"
                       domain={[-1, 1]}
+                      width={32}
+                      stroke="var(--fh-axis-text)"
                       tick={{ fontSize: 10 }}
                     />
                     <YAxis 
                       yAxisId="right"
                       orientation="right"
+                      width={34}
+                      stroke="var(--fh-axis-text)"
                       tick={{ fontSize: 10 }}
                     />
                     <Tooltip
+                      cursor={{ fill: 'var(--fh-accent-soft)' }}
                       contentStyle={{
-                        backgroundColor: 'rgba(255, 255, 255, 0.95)',
+                        backgroundColor: 'var(--fh-surface)',
                         borderRadius: '8px',
-                        border: '1px solid #e5e7eb',
+                        border: '1px solid var(--fh-border)',
                       }}
                     />
                     <Legend />
+                    {selectedTrend && <ReferenceLine x={selectedTrend.date} yAxisId="left" stroke="var(--fh-accent)" strokeDasharray="4 3" strokeWidth={2} isFront />}
                     <Bar 
                       yAxisId="right"
                       dataKey="positive_count" 
                       stackId="a" 
-                      fill="#10b981" 
+                      fill="var(--fh-up)"
                       name={t.stockDetail.positive}
                     />
                     <Bar 
                       yAxisId="right"
                       dataKey="neutral_count" 
                       stackId="a" 
-                      fill="#f59e0b" 
+                      fill="var(--fh-flat)"
                       name={t.stockDetail.neutral}
                     />
                     <Bar 
                       yAxisId="right"
                       dataKey="negative_count" 
                       stackId="a" 
-                      fill="#ef4444" 
+                      fill="var(--fh-down)"
                       name={t.stockDetail.negative}
                     />
                     <Line
                       yAxisId="left"
                       type="monotone"
                       dataKey="avg_sentiment"
-                      stroke="#8b5cf6"
+                      stroke="var(--fh-accent)"
                       strokeWidth={2}
-                      dot={false}
+                      dot={sentimentTrend.length === 1}
                       name={t.stockDetail.avgSentiment}
                     />
                   </ComposedChart>
                 </ResponsiveContainer>
               ) : (
-                <div className="h-64 flex items-center justify-center text-gray-500">
-                  暂无数据
+                <div className="flex h-24 items-center justify-center text-[var(--fh-text-secondary)]">
+                  {zh ? '暂无情感数据' : 'No sentiment data'}
                 </div>
               )}
-            </CardContent>
-          </Card>
+          </section>
         </div>
       </div>
 

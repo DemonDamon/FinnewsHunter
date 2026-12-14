@@ -13,13 +13,13 @@ import { Button } from '../ui/button';
 import { Badge } from '../ui/badge';
 import {
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip,
-  ResponsiveContainer, Legend, Cell, ReferenceLine
+  ResponsiveContainer, Legend, ReferenceLine
 } from 'recharts';
 import {
   Play, Heart, Cpu, TrendingUp, TrendingDown,
-  ArrowRight, Loader2, Sparkles
+  Loader2, Sparkles
 } from 'lucide-react';
-import { useGlobalI18n } from '@/store/useLanguageStore';
+import { useGlobalI18n, useLanguageStore } from '@/store/useLanguageStore';
 
 interface CompareResult {
   best_score: number;
@@ -36,6 +36,7 @@ const SentimentCompare: React.FC<SentimentCompareProps> = ({
   apiBaseUrl = '/api/v1',
 }) => {
   const t = useGlobalI18n();
+  const zh = useLanguageStore(s => s.lang === 'zh');
   const [loading, setLoading] = useState(false);
   const [withSentiment, setWithSentiment] = useState<CompareResult | null>(null);
   const [withoutSentiment, setWithoutSentiment] = useState<CompareResult | null>(null);
@@ -84,20 +85,6 @@ const SentimentCompare: React.FC<SentimentCompareProps> = ({
     }
   }, [apiBaseUrl, numSteps]);
 
-  // 对比条形图数据
-  const chartData = withSentiment && withoutSentiment ? [
-    {
-      name: 'Best Score',
-      without: withoutSentiment.best_score,
-      with: withSentiment.best_score,
-    },
-    {
-      name: 'Features',
-      without: withoutSentiment.num_features,
-      with: withSentiment.num_features,
-    },
-  ] : [];
-
   // 改进幅度是否为正
   const isImproved = improvement && improvement.score_diff > 0;
 
@@ -125,7 +112,7 @@ const SentimentCompare: React.FC<SentimentCompareProps> = ({
 
       <CardContent className="space-y-4">
         {/* 控制面板 */}
-        <div className="flex items-center gap-4 p-3 bg-gray-50 rounded-lg">
+        <div className="flex flex-wrap items-center gap-4 p-3 bg-gray-50 rounded-lg">
           <div className="flex items-center gap-2">
             <label className="text-sm font-medium">{t.alphaMining.sentiment.steps}:</label>
             <input
@@ -148,7 +135,7 @@ const SentimentCompare: React.FC<SentimentCompareProps> = ({
             ) : (
               <>
                 <Play className="w-4 h-4 mr-1" />
-                {t.alphaMining.sentiment.start}
+                {error ? (zh ? '重试' : 'Retry') : t.alphaMining.sentiment.start}
               </>
             )}
           </Button>
@@ -264,14 +251,14 @@ const SentimentCompare: React.FC<SentimentCompareProps> = ({
                       }]}
                       layout="vertical"
                     >
-                      <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
+                      <CartesianGrid strokeDasharray="3 3" stroke="var(--fh-border)" />
                       <XAxis type="number" tick={{ fontSize: 11 }} />
                       <YAxis type="category" dataKey="name" tick={{ fontSize: 11 }} width={80} />
                       <Tooltip
                         contentStyle={{
-                          backgroundColor: 'rgba(255, 255, 255, 0.95)',
+                          backgroundColor: 'var(--fh-surface)',
                           borderRadius: '8px',
-                          border: '1px solid #e5e7eb',
+                          border: '1px solid var(--fh-border)',
                           fontSize: 12,
                         }}
                         formatter={(value: number) => value.toFixed(4)}
@@ -286,19 +273,6 @@ const SentimentCompare: React.FC<SentimentCompareProps> = ({
               </CardContent>
             </Card>
 
-            {/* 结论 */}
-            <div className="p-4 bg-gray-50 rounded-lg text-sm text-gray-600">
-              <strong>{t.alphaMining.sentiment.conclusion}</strong>
-              {isImproved ? (
-                <>
-                  {t.alphaMining.sentiment.conclusionPositive}
-                </>
-              ) : (
-                <>
-                  {t.alphaMining.sentiment.conclusionNegative}
-                </>
-              )}
-            </div>
           </>
         )}
 
@@ -315,21 +289,11 @@ const SentimentCompare: React.FC<SentimentCompareProps> = ({
 
         {/* 错误提示 */}
         {error && (
-          <div className="p-4 bg-red-50 rounded-lg border border-red-200">
+          <div role="alert" className="p-4 bg-red-50 rounded-lg border border-red-200">
             <p className="text-sm text-red-600">{error}</p>
           </div>
         )}
 
-        {/* 初始状态 */}
-        {!loading && !withSentiment && !error && (
-          <div className="py-12 text-center text-gray-500">
-            <Sparkles className="w-12 h-12 mx-auto opacity-50 mb-3" />
-            <p>{t.alphaMining.sentiment.startHint}</p>
-            <p className="text-sm mt-1">
-              {t.alphaMining.sentiment.startDesc}
-            </p>
-          </div>
-        )}
       </CardContent>
     </Card>
   );

@@ -5,10 +5,10 @@
 @layer base {
   :root {
     --fh-rail: #F1F3F6;
-    --fh-bg: #F8F9FA;
+    --fh-bg: #FFFFFF;
     --fh-surface: #FFFFFF;
-    --fh-surface-muted: #F1F3F5;
-    --fh-surface-hover: #ECEEF2;
+    --fh-surface-muted: #F3F6FC;
+    --fh-surface-hover: #EAF0FC;
     --fh-sheet-ring: rgba(15, 23, 42, 0.06);
     --fh-pill-shadow: 0 1px 2px rgba(15, 23, 42, 0.06), 0 0 0 1px rgba(15, 23, 42, 0.04);
     --fh-text: #0F172A;
@@ -17,8 +17,8 @@
     --fh-border-strong: #CBD5E1;
 
     /* Single restrained institutional accent: Cobalt Blue */
-    --fh-accent: #1D4ED8;
-    --fh-accent-soft: #EFF6FF;
+    --fh-accent: #174AF5;
+    --fh-accent-soft: #EAF0FF;
     --fh-accent-border: #BFDBFE;
 
     /* High-contrast monochrome primary button token */
@@ -58,11 +58,11 @@
   }
 
   html.dark {
-    --fh-rail: #090B0E;
-    --fh-bg: #0D0F12;
-    --fh-surface: #14171C;
-    --fh-surface-muted: #1B1F26;
-    --fh-surface-hover: #191D24;
+    --fh-rail: #0E1420;
+    --fh-bg: #0E1420;
+    --fh-surface: #151D2C;
+    --fh-surface-muted: #182234;
+    --fh-surface-hover: #21314B;
     --fh-sheet-ring: rgba(255, 255, 255, 0.07);
     --fh-pill-shadow: 0 1px 2px rgba(0, 0, 0, 0.35), 0 0 0 1px rgba(255, 255, 255, 0.07);
     --fh-text: #F1F5F9;
@@ -70,7 +70,7 @@
     --fh-border: #242933;
     --fh-border-strong: #323846;
 
-    --fh-accent: #3B82F6;
+    --fh-accent: #88ABFF;
     --fh-accent-soft: rgba(59, 130, 246, 0.14);
     --fh-accent-border: rgba(59, 130, 246, 0.34);
 
@@ -390,15 +390,6 @@ html.dark .hover\:bg-slate-50:hover {
   background-color: var(--fh-surface-hover) !important;
 }
 
-/* Drawer dock-push: on small screens drawers overlay instead of squeezing content */
-@media (max-width: 767px) {
-  :root {
-    --fh-global-agent-w: 0px !important;
-    --fh-stock-drawer-w: 0px !important;
-  }
-}
-
-/* Drawers are floating rounded cards docked with margin; the sheet keeps its own radius. */
 
 /* Operator palette follows container width: the docked global agent squeezes
    the page without changing viewport width, so viewport breakpoints never
@@ -463,9 +454,4 @@ html.dark .hover\:bg-slate-50:hover {
 }
 @container (min-width: 860px) {
   .fh-news-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-}
-
-/* Debate drawer open -> global FAB hides (it would float over the panel) */
-body:has(aside[aria-label='智能体辩论'].translate-x-0) .fh-global-fab {
-  display: none;
 }

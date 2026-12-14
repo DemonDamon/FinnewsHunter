@@ -3,7 +3,8 @@
  */
 import { useState, useCallback, useRef, useEffect } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { useNavigate } from 'react-router-dom'
+import { useLocation, useNavigate } from 'react-router-dom'
+import { useWatchlist } from '@/store/useWatchlist'
 import { stockApi } from '@/lib/api-client'
 import { cn } from '@/lib/utils'
 import {
@@ -13,6 +14,7 @@ import {
   RefreshCw,
   ArrowRight,
   ArrowUpRight,
+  Star,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { useGlobalI18n, useLanguageStore } from '@/store/useLanguageStore'
@@ -31,13 +33,22 @@ export default function StockSearchPage() {
   const { lang } = useLanguageStore()
   const zh = lang === 'zh'
 
-  const [keyword, setKeyword] = useState('')
+  const location = useLocation()
+  const { stocks, toggle } = useWatchlist()
+  const [keyword, setKeyword] = useState(() => new URLSearchParams(location.search).get('q') ?? '')
   const [isOpen, setIsOpen] = useState(false)
   const [selectedIndex, setSelectedIndex] = useState(-1)
   const inputRef = useRef<HTMLInputElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
   const navigate = useNavigate()
   const queryClient = useQueryClient()
+  useEffect(() => {
+    const term = new URLSearchParams(location.search).get('q') ?? ''
+    setKeyword(term)
+    setSelectedIndex(-1)
+    setIsOpen(Boolean(term))
+    if (term) inputRef.current?.focus()
+  }, [location.key, location.search])
 
   const { data: stockCount } = useQuery({
     queryKey: ['stock-count'],
@@ -61,7 +72,7 @@ export default function StockSearchPage() {
     },
   })
 
-  const { data: searchResults, isLoading } = useQuery({
+  const { data: searchResults, isLoading, isError, refetch } = useQuery({
     queryKey: ['stock-search', keyword],
     queryFn: () => stockApi.searchRealtime(keyword, 15),
     enabled: keyword.length >= 1,
@@ -69,7 +80,7 @@ export default function StockSearchPage() {
   })
 
   const handleSelect = useCallback(
-    (stock: { code: string; name: string; full_code: string }) => {
+    (stock: { full_code: string }) => {
       setKeyword('')
       setIsOpen(false)
       setSelectedIndex(-1)
@@ -130,7 +141,7 @@ export default function StockSearchPage() {
 
   useEffect(() => {
     if (selectedIndex >= 0 && listRef.current) {
-      const selectedItem = listRef.current.children[selectedIndex] as HTMLElement
+      const selectedItem = listRef.current.querySelectorAll<HTMLElement>('[data-result]')[selectedIndex]
       if (selectedItem) {
         selectedItem.scrollIntoView({ block: 'nearest' })
       }
@@ -206,11 +217,17 @@ export default function StockSearchPage() {
                   <Loader2 className="mr-2 h-4 w-4 animate-spin text-[var(--fh-accent)]" />
                   {t.stock.searching}
                 </div>
+              ) : isError ? (
+                <p role="alert" className="p-6 text-sm">
+                  {zh ? '个股搜索暂不可用。' : 'Stock search is unavailable. '}
+                  <button className="text-[var(--fh-accent)]" onClick={() => refetch()}>{zh ? '重试' : 'Retry'}</button>
+                </p>
               ) : searchResults && searchResults.length > 0 ? (
                 <div className="divide-y divide-[var(--fh-border)]">
                   {searchResults.map((stock, index) => (
                     <div
                       key={stock.code}
+                      data-result
                       onClick={() => handleSelect(stock)}
                       className={cn(
                         'flex cursor-pointer items-center justify-between px-5 py-3.5 transition-colors',
@@ -240,6 +257,11 @@ export default function StockSearchPage() {
                             {stock.market}
                           </span>
                         )}
+                        <button type="button" className="p-2 text-[var(--fh-accent)]" aria-pressed={stocks.some(s => s.full_code === stock.full_code)}
+                          aria-label={`${zh ? '切换自选' : 'Toggle watchlist'} ${stock.name}`}
+                          onClick={e => { e.stopPropagation(); toggle(stock) }}>
+                          <Star size={17} fill={stocks.some(s => s.full_code === stock.full_code) ? 'currentColor' : 'none'} />
+                        </button>
                         <ArrowUpRight className="h-4 w-4 text-[var(--fh-accent)]" />
                       </div>
                     </div>
@@ -316,6 +338,19 @@ export default function StockSearchPage() {
           )}
         </div>
 
+        {stocks.length > 0 && !keyword && (
+          <section className="mt-8">
+            <h2 className="mb-2 font-semibold">{zh ? '我的自选' : 'My watchlist'}</h2>
+            {stocks.map(stock => (
+              <div key={stock.full_code} className="flex items-center border-b border-[var(--fh-border)] text-sm">
+                <button className="flex-1 py-3 text-left" onClick={() => handleSelect(stock)}>{stock.name}　{stock.full_code}</button>
+                <button className="p-3 text-[var(--fh-accent)]" aria-label={`${zh ? '移出自选' : 'Unpin'} ${stock.name}`} onClick={() => toggle(stock)}>
+                  <Star size={17} fill="currentColor" />
+                </button>
+              </div>
+            ))}
+          </section>
+        )}
         {/* Benchmark Watchlist Grid */}
         {!(isOpen && keyword.length >= 1) && (
           <section className="mt-10">

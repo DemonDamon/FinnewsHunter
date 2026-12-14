@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react'
+import React, { useState, useEffect, useMemo, useRef } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
@@ -31,6 +31,7 @@ import {
   Download,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { confirmAction } from '@/components/ui/confirmAction'
 import {
   llmApi,
   type GlobalSettingsResponse,
@@ -47,6 +48,7 @@ import { NEWS_SOURCES, VIEW_MODE_STORAGE_KEY, type NewsViewMode } from '@/compon
 import { useLanguageStore } from '@/store/useLanguageStore'
 import { useSettingsStore } from '@/store/useSettingsStore'
 import { applyAppearance, useAppearanceMode, type AppearanceMode } from '@/theme/appearance'
+import '@/components/settings/settings.css'
 
 type SettingsTab = 'models' | 'agents' | 'crawl' | 'quant' | 'infra' | 'general'
 
@@ -184,6 +186,7 @@ export default function SettingsPage() {
   const {
     data: infraHealth,
     isFetching: infraChecking,
+    isError: infraError,
     refetch: refetchHealth,
   } = useQuery({
     queryKey: ['infra-health'],
@@ -207,6 +210,8 @@ export default function SettingsPage() {
 
   // Add-provider dialog + upstream model fetching (enterprise-style flow)
   const [showAddProvider, setShowAddProvider] = useState(false)
+  const providerDialog = useRef<HTMLDialogElement>(null)
+  const [providerError, setProviderError] = useState('')
   const [addProviderTab, setAddProviderTab] = useState<'template' | 'custom'>('template')
   const [pickedTemplateId, setPickedTemplateId] = useState<string>('')
   const [customProviderForm, setCustomProviderForm] = useState({
@@ -219,9 +224,15 @@ export default function SettingsPage() {
   const [showAddProviderKey, setShowAddProviderKey] = useState(false)
   const [fetchedModels, setFetchedModels] = useState<string[]>([])
   const [fetchingModels, setFetchingModels] = useState(false)
+  const [fetchModelsError, setFetchModelsError] = useState('')
 
   useEffect(() => {
-    if (serverSettings) {
+    if (showAddProvider) providerDialog.current?.showModal()
+  }, [showAddProvider])
+
+  useEffect(() => {
+    // A focus refetch must not replace unsaved fields, including after a failed save.
+    if (serverSettings && !dirty) {
       setDraft(JSON.parse(JSON.stringify(serverSettings)))
       const keyInit: Record<string, string> = {}
       serverSettings.providers.forEach((p) => {
@@ -229,7 +240,6 @@ export default function SettingsPage() {
       })
       setProviderKeyInputs(keyInit)
       setBochaKeyInput(serverSettings.search.bochaai_api_key_masked || '')
-      setDirty(false)
       hydrateFromServer(serverSettings)
 
       // Keep localStorage active model aligned if unset
@@ -243,7 +253,7 @@ export default function SettingsPage() {
         window.dispatchEvent(new CustomEvent('model-config-changed', { detail: nextCfg }))
       }
     }
-  }, [serverSettings, hydrateFromServer])
+  }, [serverSettings, dirty, hydrateFromServer])
 
   // Save mutation
   const saveMutation = useMutation({
@@ -290,21 +300,11 @@ export default function SettingsPage() {
       setDirty(false)
       toast.success(zh ? '全局设置已保存并实时生效' : 'Settings saved and applied')
     },
-    onError: (err: unknown) => {
-      const msg = err instanceof Error ? err.message : String(err)
-      toast.error(zh ? `保存失败：${msg}` : `Save failed: ${msg}`)
-    },
   })
 
   const handleDiscard = () => {
     if (!serverSettings) return
-    setDraft(JSON.parse(JSON.stringify(serverSettings)))
-    const keyInit: Record<string, string> = {}
-    serverSettings.providers.forEach((p) => {
-      keyInit[p.value] = p.api_key_masked || ''
-    })
-    setProviderKeyInputs(keyInit)
-    setBochaKeyInput(serverSettings.search.bochaai_api_key_masked || '')
+    saveMutation.reset()
     setDirty(false)
     toast.info(zh ? '已放弃未保存的修改' : 'Changes discarded')
   }
@@ -339,41 +339,61 @@ export default function SettingsPage() {
     setPickedTemplateId(available[0]?.id ?? '')
     setCustomProviderForm({ id: '', displayName: '', baseUrl: '', route: 'third-party' })
     setAddProviderApiKey('')
+    setProviderError('')
     setShowAddProviderKey(false)
     setShowAddProvider(true)
   }
 
+  // Provider additions/deletions persist independently of the global draft.
+  const applyProviderUpdate = (updated: GlobalSettingsResponse) => {
+    setFetchModelsError('')
+    setFetchedModels([])
+    setNewModelInput('')
+    queryClient.setQueryData(['global-settings'], updated)
+    queryClient.invalidateQueries({ queryKey: ['llm-config'] })
+    hydrateFromServer(updated)
+    if (!dirty || !draft) return
+    const providers = updated.providers.map(provider =>
+      draft.providers.find(p => p.value === provider.value) ?? provider
+    )
+    const defaultExists = providers.some(p => p.value === draft.inference.default_provider)
+    setDraft({
+      ...draft,
+      providers,
+      inference: defaultExists ? draft.inference : {
+        ...draft.inference,
+        default_provider: updated.inference.default_provider,
+        default_model: updated.inference.default_model,
+      },
+    })
+    setProviderKeyInputs(prev => Object.fromEntries(
+      providers.map(p => [p.value, prev[p.value] ?? p.api_key_masked ?? ''])
+    ))
+  }
+
   const createProviderMutation = useMutation({
-    mutationFn: (payload: {
-      id: string
-      displayName?: string
-      baseUrl: string
-      route?: string
-      models?: string[]
-    }) => llmApi.createProvider(payload),
+    mutationFn: llmApi.createProvider,
     onSuccess: (updated, variables) => {
-      queryClient.setQueryData(['global-settings'], updated)
-      queryClient.invalidateQueries({ queryKey: ['llm-config'] })
-      hydrateFromServer(updated)
-      setShowAddProvider(false)
+      applyProviderUpdate(updated)
+      providerDialog.current?.close()
       // The created id may be derived server-side (e.g. Chinese ID -> slug
       // from display name), so select whichever provider is newly present.
       const knownIds = new Set((draft?.providers ?? []).map((p) => p.value))
       const createdProvider = updated.providers.find((p) => !knownIds.has(p.value))
       setSelectedProviderId(createdProvider?.value ?? variables.id.toLowerCase())
-      setFetchedModels([])
-      toast.success(zh ? '供应商已添加，去填写 API Key 即可启用' : 'Provider added — fill in its API key to enable it')
+      toast.success(zh ? '供应商已添加' : 'Provider added')
     },
     onError: (err: unknown) => {
-      toast.error(zh ? `添加失败：${apiErrorMessage(err)}` : `Add failed: ${apiErrorMessage(err)}`)
+      setProviderError(zh ? `添加失败：${apiErrorMessage(err)}` : `Add failed: ${apiErrorMessage(err)}`)
     },
   })
 
   const handleSubmitAddProvider = () => {
+    setProviderError('')
     if (addProviderTab === 'template') {
       const tpl = (draft?.provider_templates ?? []).find((t) => t.id === pickedTemplateId)
       if (!tpl) {
-        toast.error(zh ? '请选择一个模板' : 'Select a template')
+        setProviderError(zh ? '请选择一个模板' : 'Select a template')
         return
       }
       createProviderMutation.mutate({
@@ -390,7 +410,7 @@ export default function SettingsPage() {
       !customProviderForm.baseUrl.trim() ||
       (!customProviderForm.id.trim() && !customProviderForm.displayName.trim())
     ) {
-      toast.error(
+      setProviderError(
         zh
           ? '厂商 ID（或显示名）与 Base URL 必填'
           : 'Provider ID (or display name) and Base URL are required'
@@ -409,27 +429,22 @@ export default function SettingsPage() {
   const deleteProviderMutation = useMutation({
     mutationFn: (providerId: string) => llmApi.deleteProvider(providerId),
     onSuccess: (updated) => {
-      queryClient.setQueryData(['global-settings'], updated)
-      queryClient.invalidateQueries({ queryKey: ['llm-config'] })
-      hydrateFromServer(updated)
+      applyProviderUpdate(updated)
       setSelectedProviderId(updated.inference.default_provider)
-      setFetchedModels([])
       toast.success(zh ? '自定义供应商已删除' : 'Custom provider deleted')
-    },
-    onError: (err: unknown) => {
-      toast.error(zh ? `删除失败：${apiErrorMessage(err)}` : `Delete failed: ${apiErrorMessage(err)}`)
     },
   })
 
-  const handleDeleteProvider = (providerId: string) => {
-    if (!window.confirm(zh ? '确定删除这个自定义供应商及其全部配置吗？' : 'Delete this custom provider and its configuration?')) {
-      return
-    }
+  const handleDeleteProvider = async (providerId: string) => {
+    const message = zh ? `确定删除供应商 ${providerId} 及其全部配置吗？` : `Delete ${providerId} and its configuration?`
+    if (!(await confirmAction(message, 'delete'))) return
     deleteProviderMutation.mutate(providerId)
   }
 
   const handleFetchModels = async () => {
     if (!selectedProvider) return
+    setFetchModelsError('')
+    setFetchedModels([])
     setFetchingModels(true)
     try {
       const res = await llmApi.fetchModels({
@@ -445,7 +460,7 @@ export default function SettingsPage() {
           : `Upstream returned ${res.models.length} models, ${fresh.length} not yet added`
       )
     } catch (err: unknown) {
-      toast.error(zh ? `拉取失败：${apiErrorMessage(err)}` : `Fetch failed: ${apiErrorMessage(err)}`)
+      setFetchModelsError(zh ? `拉取失败：${apiErrorMessage(err)}` : `Fetch failed: ${apiErrorMessage(err)}`)
     } finally {
       setFetchingModels(false)
     }
@@ -535,20 +550,23 @@ export default function SettingsPage() {
     return val.length > 0 || (hasServerKey && val !== '')
   }
 
-  return (
-    <div className="flex h-full min-h-0 bg-[var(--fh-bg)] text-[var(--fh-text)]">
-      {/* Left Settings Category Navigation */}
-      <aside className="flex w-[224px] shrink-0 flex-col bg-[var(--fh-bg)] px-4 py-6">
-        <div className="mb-5 px-2">
-          <h1 className="text-[17px] font-semibold tracking-tight text-[var(--fh-text)]">
-            {zh ? '全局设置' : 'Settings'}
-          </h1>
-          <p className="mt-0.5 text-[12px] text-[var(--fh-text-secondary)]">
-            {zh ? '模型、智能体与工作台配置' : 'Unified workspace controls'}
-          </p>
-        </div>
+  const writingSettings = saveMutation.isPending || deleteProviderMutation.isPending || createProviderMutation.isPending
+  const title = zh ? '全局设置' : 'Settings'
 
-        <nav className="space-y-1">
+  return (
+    <div className="fh-settings mx-auto flex h-full min-h-0 max-w-[1180px] bg-[var(--fh-bg)] text-[var(--fh-text)]">
+      {/* Left Settings Category Navigation */}
+      <aside className="settings-navigation">
+        <h1 className="font-editorial text-xl font-semibold tracking-tight">{title}</h1>
+        <select
+          aria-label={zh ? '设置分类' : 'Settings category'}
+          className={selectClass}
+          value={activeTab}
+          onChange={e => switchTab(e.target.value as SettingsTab)}
+        >
+          {navItems.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
+        </select>
+        <nav aria-label={title}>
           {navItems.map((item) => {
             const Icon = item.icon
             const active = activeTab === item.id
@@ -556,14 +574,14 @@ export default function SettingsPage() {
               <button
                 key={item.id}
                 type="button"
+                aria-current={active ? 'page' : undefined}
                 onClick={() => switchTab(item.id)}
                 className={cn(
                   'flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left transition-all duration-150',
                   active
-                    ? 'bg-[var(--fh-surface)] text-[var(--fh-text)]'
+                    ? 'bg-[var(--fh-accent-soft)] text-[var(--fh-accent)]'
                     : 'text-[var(--fh-text-secondary)] hover:bg-[var(--fh-surface-hover)] hover:text-[var(--fh-text)]'
                 )}
-                style={active ? { boxShadow: 'var(--fh-pill-shadow)' } : undefined}
               >
                 <Icon
                   className={cn(
@@ -575,7 +593,7 @@ export default function SettingsPage() {
                   <div className={cn('truncate text-[13px]', active ? 'font-semibold' : 'font-medium')}>
                     {item.label}
                   </div>
-                  <div className="truncate text-[11px] text-[var(--fh-text-secondary)]/80">
+                  <div className="settings-caption truncate text-[11px] text-[var(--fh-text-secondary)]">
                     {item.desc}
                   </div>
                 </div>
@@ -586,22 +604,25 @@ export default function SettingsPage() {
       </aside>
 
       {/* Right Settings Content Pane */}
-      <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-        <div className="flex-1 overflow-y-auto px-8 py-6 pb-24">
-          <div className="mx-auto max-w-[820px] space-y-5 fh-cq">
-            {isLoading && !draft ? (
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+        <div key={activeTab} className="settings-content flex-1 overflow-y-auto">
+          <fieldset disabled={writingSettings} className="mx-auto min-w-0 max-w-[820px] space-y-5 fh-cq">
+            {isError && draft && activeTab !== 'general' && (
+              <div role="alert" className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--fh-danger)]">
+                {zh ? '设置刷新失败，已保留当前内容。' : 'Refresh failed. Current settings kept.'}
+                <button type="button" className="text-[var(--fh-accent)]" onClick={() => refetchSettings()}>
+                  {zh ? '重试' : 'Retry'}
+                </button>
+              </div>
+            )}
+            {isLoading && !draft && activeTab !== 'general' ? (
               <div className="flex items-center justify-center py-24 text-sm text-[var(--fh-text-secondary)]">
                 <Loader2 className="mr-2 h-4 w-4 animate-spin" />
                 {zh ? '正在加载全局配置...' : 'Loading settings...'}
               </div>
-            ) : isError && !draft ? (
+            ) : isError && !draft && activeTab !== 'general' ? (
               <SettingsCard
-                title={zh ? '无法连接后端配置服务' : 'Backend settings unreachable'}
-                description={
-                  zh
-                    ? '请确认后端 FastAPI 服务运行在 8000 端口，外观与语言仍可本地切换。'
-                    : 'Ensure FastAPI backend is running on port 8000.'
-                }
+                title={zh ? '设置加载失败' : 'Could not load settings'}
                 action={
                   <button
                     type="button"
@@ -613,8 +634,8 @@ export default function SettingsPage() {
                   </button>
                 }
               >
-                <p className="text-xs text-[var(--fh-text-secondary)]">
-                  GET /api/v1/llm/settings
+                <p role="alert" className="text-xs text-[var(--fh-text-secondary)]">
+                  {zh ? '仍可在「外观与通用」切换主题与语言。' : 'Theme and language are still available in General.'}
                 </p>
               </SettingsCard>
             ) : (
@@ -626,11 +647,6 @@ export default function SettingsPage() {
                       <h2 className="text-[16px] font-semibold tracking-tight text-[var(--fh-text)]">
                         {zh ? '模型服务与供应商' : 'Model Providers'}
                       </h2>
-                      <p className="mt-1 text-[12.5px] text-[var(--fh-text-secondary)]">
-                        {zh
-                          ? '配置各厂商 API Key 与端点，并指定全站默认模型。修改保存后即时写入运行配置并生效。'
-                          : 'Manage provider credentials, base URLs, and the active global model.'}
-                      </p>
                     </div>
 
                     {/* Master-Detail Provider Card */}
@@ -645,13 +661,14 @@ export default function SettingsPage() {
                             <button
                               type="button"
                               onClick={openAddProviderDialog}
+                              disabled={fetchingModels}
                               className="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-[var(--fh-border)] bg-[var(--fh-surface)] px-2 text-[11.5px] font-medium text-[var(--fh-text)] transition-colors hover:border-[var(--fh-border-strong)] hover:bg-[var(--fh-surface-hover)]"
                             >
                               <Plus className="h-3 w-3" />
                               {zh ? '添加供应商' : 'Add Provider'}
                             </button>
                           </div>
-                          <div className="space-y-1">
+                          <div className="settings-provider-list">
                             {draft.providers.map((provider) => {
                               const configured = renderProviderConfigured(
                                 provider.value,
@@ -665,10 +682,13 @@ export default function SettingsPage() {
                                 <button
                                   key={provider.value}
                                   type="button"
+                                  disabled={fetchingModels}
+                                  aria-pressed={isSelected}
                                   onClick={() => {
                                     setSelectedProviderId(provider.value)
                                     setNewModelInput('')
                                     setFetchedModels([])
+                                    setFetchModelsError('')
                                   }}
                                   className={cn(
                                     'flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left transition-all',
@@ -764,16 +784,18 @@ export default function SettingsPage() {
                                 </div>
                               </div>
 
-                              <div className="flex items-center gap-2">
+                              <div className="flex flex-wrap items-center gap-2">
                                 {selectedProvider.custom && (
                                   <button
                                     type="button"
-                                    disabled={deleteProviderMutation.isPending}
+                                    disabled={deleteProviderMutation.isPending || fetchingModels}
                                     onClick={() => handleDeleteProvider(selectedProvider.value)}
                                     className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-[var(--fh-border)] bg-[var(--fh-bg)] px-3 text-[12px] font-medium text-[var(--fh-danger)] transition-colors hover:border-[var(--fh-danger)]/40 hover:bg-[var(--fh-surface-hover)] disabled:opacity-50"
                                   >
                                     <Trash2 className="h-3.5 w-3.5" />
-                                    {zh ? '删除供应商' : 'Delete Provider'}
+                                    {deleteProviderMutation.isPending
+                                      ? (zh ? '正在删除…' : 'Deleting…')
+                                      : (zh ? '删除供应商' : 'Delete Provider')}
                                   </button>
                                 )}
                               <button
@@ -798,6 +820,11 @@ export default function SettingsPage() {
                               </div>
                             </div>
 
+                            {deleteProviderMutation.isError && deleteProviderMutation.variables === selectedProvider.value && (
+                              <p role="alert" className="text-xs text-[var(--fh-danger)]">
+                                {zh ? '删除失败：' : 'Delete failed: '}{apiErrorMessage(deleteProviderMutation.error)}
+                              </p>
+                            )}
                             {testResults[selectedProvider.value] && (
                               <div
                                 className="flex items-center gap-2 rounded-lg px-3 py-2 text-[12px]"
@@ -827,6 +854,7 @@ export default function SettingsPage() {
                               <div className="relative">
                                 <input
                                   type={showKeyMap[selectedProvider.value] ? 'text' : 'password'}
+                                  aria-label="API Key"
                                   value={providerKeyInputs[selectedProvider.value] ?? ''}
                                   onChange={(e) => {
                                     setProviderKeyInputs((prev) => ({
@@ -848,6 +876,7 @@ export default function SettingsPage() {
                                       [selectedProvider.value]: !prev[selectedProvider.value],
                                     }))
                                   }
+                                  aria-label={zh ? '显示或隐藏 API Key' : 'Toggle API key visibility'}
                                   className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--fh-text-secondary)] hover:text-[var(--fh-text)]"
                                 >
                                   {showKeyMap[selectedProvider.value] ? (
@@ -866,6 +895,7 @@ export default function SettingsPage() {
                               </label>
                               <input
                                 type="text"
+                                aria-label="API Base URL"
                                 value={selectedProvider.base_url}
                                 onChange={(e) => {
                                   const nextUrl = e.target.value
@@ -890,14 +920,11 @@ export default function SettingsPage() {
 
                             {/* Model Picker + Custom Model Add */}
                             <div className="space-y-2">
-                              <div className="flex items-center justify-between gap-3">
+                              <div className="flex flex-wrap items-center justify-between gap-3">
                                 <label className="text-[12px] font-medium text-[var(--fh-text)]">
-                                  {zh ? '选择默认模型' : 'Available Models (Click to set default)'}
+                                  {zh ? '选择默认模型' : 'Choose default model'}
                                 </label>
                                 <div className="flex items-center gap-2.5">
-                                  <span className="hidden text-[11px] text-[var(--fh-text-secondary)] sm:inline">
-                                    {zh ? '点击即设为全站默认' : 'Click to set global default'}
-                                  </span>
                                   <button
                                     type="button"
                                     disabled={fetchingModels}
@@ -909,11 +936,16 @@ export default function SettingsPage() {
                                     ) : (
                                       <Download className="h-3 w-3" />
                                     )}
-                                    {zh ? '拉取模型' : 'Fetch Models'}
+                                    {fetchingModels
+                                      ? (zh ? '正在拉取…' : 'Fetching…')
+                                      : fetchModelsError ? (zh ? '重试' : 'Retry') : (zh ? '拉取模型' : 'Fetch Models')}
                                   </button>
                                 </div>
                               </div>
 
+                              {fetchModelsError && (
+                                <p role="alert" className="text-xs text-[var(--fh-danger)]">{fetchModelsError}</p>
+                              )}
                               <div className="space-y-1.5">
                                 {selectedProvider.models.map((modelId) => {
                                   const isDefault =
@@ -946,11 +978,12 @@ export default function SettingsPage() {
                                             },
                                           }))
                                         }
-                                        className="flex flex-1 items-center gap-2.5 text-left"
+                                        aria-pressed={isDefault}
+                                        className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
                                       >
                                         <span
                                           className={cn(
-                                            'flex h-4 w-4 items-center justify-center rounded-full border',
+                                            'flex h-4 w-4 shrink-0 items-center justify-center rounded-full border',
                                             isDefault
                                               ? 'border-[var(--fh-accent)] bg-[var(--fh-accent)] text-white'
                                               : 'border-[var(--fh-border-strong)]'
@@ -979,7 +1012,7 @@ export default function SettingsPage() {
                                               ),
                                             }))
                                           }}
-                                          className="ml-2 rounded p-1 text-[var(--fh-text-secondary)] opacity-0 transition-opacity hover:text-[var(--fh-danger)] group-hover:opacity-100"
+                                          className="ml-2 rounded p-1 text-[var(--fh-text-secondary)] transition-colors hover:text-[var(--fh-danger)]"
                                           title={zh ? '移除模型' : 'Remove model'}
                                         >
                                           <X className="h-3.5 w-3.5" />
@@ -2108,10 +2141,15 @@ export default function SettingsPage() {
                           <RefreshCw
                             className={cn('h-3.5 w-3.5', infraChecking && 'animate-spin')}
                           />
-                          {zh ? '立即检测' : 'Probe Now'}
+                          {infraChecking ? (zh ? '检测中…' : 'Checking…') : (zh ? '立即检测' : 'Probe Now')}
                         </button>
                       }
                     >
+                      {infraError && (
+                        <p role="alert" className="mb-3 text-xs text-[var(--fh-danger)]">
+                          {zh ? '检测失败，请重新检测。' : 'Service check failed. Try again.'}
+                        </p>
+                      )}
                       <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                         {(
                           [
@@ -2142,7 +2180,7 @@ export default function SettingsPage() {
                             },
                           ] as const
                         ).map((svc) => {
-                          const probe = infraHealth?.[svc.key]
+                          const probe = infraError ? undefined : infraHealth?.[svc.key]
                           const online = probe ? probe.ok : null
                           return (
                             <div
@@ -2183,7 +2221,7 @@ export default function SettingsPage() {
                                 }}
                               >
                                 {online === null
-                                  ? '...'
+                                  ? (infraChecking ? '…' : '—')
                                   : online
                                   ? `${probe?.latency_ms ?? 0}ms`
                                   : zh
@@ -2485,34 +2523,31 @@ export default function SettingsPage() {
                 )}
               </>
             )}
-          </div>
+          </fieldset>
         </div>
 
-        {/* Add Provider Dialog (template / custom, mirroring the enterprise flow) */}
+        {/* Add provider */}
         {showAddProvider && draft && (
-          <div
-            className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-4"
-            onClick={() => setShowAddProvider(false)}
+          <dialog
+            ref={providerDialog}
+            aria-labelledby="settings-provider-title"
+            className="settings-provider-dialog"
+            onCancel={event => {
+              if (createProviderMutation.isPending) event.preventDefault()
+            }}
+            onClose={() => setShowAddProvider(false)}
+            onClick={event => {
+              if (event.target === event.currentTarget && !createProviderMutation.isPending) event.currentTarget.close()
+            }}
           >
-            <div
-              className="max-h-[88vh] w-full max-w-md overflow-y-auto rounded-2xl bg-[var(--fh-surface)] p-5"
-              style={{ boxShadow: '0 0 0 1px var(--fh-sheet-ring), 0 16px 48px rgba(15, 23, 42, 0.18)' }}
-              onClick={(e) => e.stopPropagation()}
-            >
-              <div className="mb-1 flex items-start justify-between gap-3">
-                <div>
-                  <h3 className="text-[15px] font-semibold tracking-tight text-[var(--fh-text)]">
-                    {zh ? '添加供应商' : 'Add Provider'}
-                  </h3>
-                  <p className="mt-0.5 text-[12px] text-[var(--fh-text-secondary)]">
-                    {zh
-                      ? '从模板快速添加官方厂商，或填写任意 OpenAI 兼容端点。创建后在右侧填写 API Key 并测试连通性。'
-                      : 'Add an official provider from a template, or any OpenAI-compatible endpoint. Then set its API key and test the connection.'}
-                  </p>
-                </div>
+            <fieldset disabled={createProviderMutation.isPending} className="min-w-0 p-5">
+              <div className="flex items-center justify-between gap-3">
+                <h3 id="settings-provider-title" className="text-[15px] font-semibold tracking-tight">
+                  {zh ? '添加供应商' : 'Add Provider'}
+                </h3>
                 <button
                   type="button"
-                  onClick={() => setShowAddProvider(false)}
+                  onClick={() => providerDialog.current?.close()}
                   className="rounded-md p-1 text-[var(--fh-text-secondary)] hover:bg-[var(--fh-surface-hover)] hover:text-[var(--fh-text)]"
                   aria-label={zh ? '关闭' : 'Close'}
                 >
@@ -2523,7 +2558,10 @@ export default function SettingsPage() {
               <div className="mt-3">
                 <SegmentedControl<'template' | 'custom'>
                   value={addProviderTab}
-                  onChange={setAddProviderTab}
+                  onChange={tab => {
+                    setAddProviderTab(tab)
+                    setProviderError('')
+                  }}
                   options={[
                     { value: 'template', label: zh ? '从模板添加' : 'From Template' },
                     { value: 'custom', label: zh ? '自定义供应商' : 'Custom Provider' },
@@ -2548,6 +2586,7 @@ export default function SettingsPage() {
                           <button
                             key={tpl.id}
                             type="button"
+                            aria-pressed={active}
                             onClick={() => setPickedTemplateId(tpl.id)}
                             className={cn(
                               'flex w-full items-center justify-between gap-3 rounded-lg px-3 py-2.5 text-left transition-all',
@@ -2580,10 +2619,11 @@ export default function SettingsPage() {
               ) : (
                 <div className="mt-4 space-y-3.5">
                   <div className="space-y-1.5">
-                    <label className="block text-[12px] font-medium text-[var(--fh-text)]">
-                      {zh ? '厂商 ID' : 'Provider ID'} *
+                    <label htmlFor="provider-id" className="block text-[12px] font-medium text-[var(--fh-text)]">
+                      {zh ? '厂商 ID' : 'Provider ID'}
                     </label>
                     <input
+                      id="provider-id"
                       type="text"
                       value={customProviderForm.id}
                       onChange={(e) =>
@@ -2594,15 +2634,16 @@ export default function SettingsPage() {
                     />
                     <p className="text-[11px] text-[var(--fh-text-secondary)]">
                       {zh
-                        ? '英文小写字母、数字、连字符或下划线，例如 minimax、ollama-local。若这里填中文名，会自动用下方显示名中的英文 slug 作为 ID'
-                        : 'Lowercase slug, e.g. minimax. If you enter a Chinese name here, the slug is derived from the display name below'}
+                        ? 'ID 和显示名称至少填写一项。ID 使用小写字母、数字、连字符或下划线。'
+                        : 'Provide an ID or display name. Use lowercase letters, numbers, hyphens or underscores for the ID.'}
                     </p>
                   </div>
                   <div className="space-y-1.5">
-                    <label className="block text-[12px] font-medium text-[var(--fh-text)]">
+                    <label htmlFor="provider-name" className="block text-[12px] font-medium text-[var(--fh-text)]">
                       {zh ? '显示名称（可选）' : 'Display Name (optional)'}
                     </label>
                     <input
+                      id="provider-name"
                       type="text"
                       value={customProviderForm.displayName}
                       onChange={(e) =>
@@ -2613,10 +2654,11 @@ export default function SettingsPage() {
                     />
                   </div>
                   <div className="space-y-1.5">
-                    <label className="block text-[12px] font-medium text-[var(--fh-text)]">
+                    <label htmlFor="provider-url" className="block text-[12px] font-medium text-[var(--fh-text)]">
                       Base URL *
                     </label>
                     <input
+                      id="provider-url"
                       type="text"
                       value={customProviderForm.baseUrl}
                       onChange={(e) =>
@@ -2630,10 +2672,11 @@ export default function SettingsPage() {
                     </p>
                   </div>
                   <div className="space-y-1.5">
-                    <label className="block text-[12px] font-medium text-[var(--fh-text)]">
+                    <label htmlFor="provider-route" className="block text-[12px] font-medium text-[var(--fh-text)]">
                       {zh ? '路由类型' : 'Route'}
                     </label>
                     <select
+                      id="provider-route"
                       value={customProviderForm.route}
                       onChange={(e) =>
                         setCustomProviderForm((prev) => ({ ...prev, route: e.target.value }))
@@ -2649,11 +2692,12 @@ export default function SettingsPage() {
               )}
 
               <div className="mt-4 space-y-1.5">
-                <label className="block text-[12px] font-medium text-[var(--fh-text)]">
-                  API Key{zh ? '（可选，也可创建后在右侧填写）' : ' (optional — or fill in after creation)'}
+                <label htmlFor="provider-key" className="block text-[12px] font-medium text-[var(--fh-text)]">
+                  API Key{zh ? '（可选）' : ' (optional)'}
                 </label>
                 <div className="relative">
                   <input
+                    id="provider-key"
                     type={showAddProviderKey ? 'text' : 'password'}
                     value={addProviderApiKey}
                     onChange={(e) => setAddProviderApiKey(e.target.value)}
@@ -2672,10 +2716,13 @@ export default function SettingsPage() {
                 </div>
               </div>
 
-              <div className="mt-5 flex items-center justify-end gap-2">
+              {providerError && (
+                <p className="mt-3 text-xs text-[var(--fh-danger)]" role="alert">{providerError}</p>
+              )}
+              <div className="mt-5 flex flex-wrap items-center justify-end gap-2">
                 <button
                   type="button"
-                  onClick={() => setShowAddProvider(false)}
+                  onClick={() => providerDialog.current?.close()}
                   className="h-8 rounded-lg border border-[var(--fh-border)] bg-[var(--fh-bg)] px-3.5 text-[12.5px] font-medium text-[var(--fh-text)] transition-colors hover:bg-[var(--fh-surface-hover)]"
                 >
                   {zh ? '取消' : 'Cancel'}
@@ -2691,40 +2738,34 @@ export default function SettingsPage() {
                   ) : (
                     <Plus className="h-3.5 w-3.5" />
                   )}
-                  {zh ? '添加供应商' : 'Add Provider'}
+                  {createProviderMutation.isPending ? (zh ? '正在添加…' : 'Adding…') : (zh ? '添加供应商' : 'Add Provider')}
                 </button>
               </div>
-            </div>
-          </div>
+            </fieldset>
+          </dialog>
         )}
 
         {/* Single Clean Bottom Save Bar (Only for backend-persisted tabs) */}
-        {activeTab !== 'general' && draft && (
-          <div className="shrink-0 bg-[var(--fh-surface)]/95 px-8 py-3 backdrop-blur-sm"
-               style={{ boxShadow: '0 -1px 0 var(--fh-sheet-ring)' }}>
-            <div className="mx-auto flex max-w-[820px] items-center justify-between gap-4">
-              <div className="flex items-center gap-2 text-[12px] text-[var(--fh-text-secondary)]">
-                <span
-                  className="h-2 w-2 rounded-full"
-                  style={{
-                    backgroundColor: dirty ? 'var(--fh-accent)' : 'var(--fh-success)',
-                  }}
-                />
-                <span>
-                  {dirty
-                    ? zh
-                      ? '存在未保存的配置更改'
-                      : 'You have unsaved changes'
-                    : zh
-                    ? '所有配置已与后端同步'
-                    : 'All settings synced with backend'}
-                </span>
-              </div>
-
-              <div className="flex items-center gap-2">
+        {(activeTab !== 'general' || dirty) && draft && (
+          <div className="settings-save shrink-0 border-t border-[var(--fh-border)] bg-[var(--fh-surface)]">
+            <div className="mx-auto flex max-w-[820px] flex-wrap items-center justify-between gap-2">
+              {saveMutation.isError ? (
+                <p role="alert" className="max-h-24 w-full overflow-y-auto text-xs text-[var(--fh-danger)]">
+                  {zh ? '保存失败，已保留修改：' : 'Save failed. Edits kept: '}{apiErrorMessage(saveMutation.error)}
+                </p>
+              ) : (
+                <p role="status" className="text-xs text-[var(--fh-text-secondary)]">
+                  {saveMutation.isPending
+                    ? (zh ? '正在保存…' : 'Saving…')
+                    : dirty
+                      ? (zh ? '有未保存的修改' : 'Unsaved changes')
+                      : isError ? (zh ? '未同步' : 'Not synced') : (zh ? '已同步' : 'Synced')}
+                </p>
+              )}
+              <div className="ml-auto flex items-center gap-2">
                 <button
                   type="button"
-                  disabled={!dirty || saveMutation.isPending}
+                  disabled={!dirty || writingSettings}
                   onClick={handleDiscard}
                   className="h-8 rounded-lg border border-[var(--fh-border)] bg-[var(--fh-bg)] px-3.5 text-[12.5px] font-medium text-[var(--fh-text)] transition-colors hover:bg-[var(--fh-surface-hover)] disabled:cursor-not-allowed disabled:opacity-45"
                 >
@@ -2732,14 +2773,14 @@ export default function SettingsPage() {
                 </button>
                 <button
                   type="button"
-                  disabled={!dirty || saveMutation.isPending}
+                  disabled={!dirty || writingSettings}
                   onClick={() => saveMutation.mutate()}
                   className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[var(--fh-ink-panel)] px-4 text-[12.5px] font-medium text-[var(--fh-ink-panel-text)] transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
                 >
                   {saveMutation.isPending && (
                     <Loader2 className="h-3.5 w-3.5 animate-spin" />
                   )}
-                  {zh ? '保存设置' : 'Save Settings'}
+                  {saveMutation.isError ? (zh ? '重试保存' : 'Retry save') : (zh ? '保存设置' : 'Save Settings')}
                 </button>
               </div>
             </div>

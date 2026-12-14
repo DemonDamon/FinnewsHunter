@@ -1,8 +1,67 @@
-import type { News } from '@/types/api'
+import type { KLineDataPoint, News } from '@/types/api'
 
 export type NewsViewMode = 'wire' | 'split' | 'editorial' | 'table'
 
 export const VIEW_MODE_STORAGE_KEY = 'fh.news.viewMode'
+export const NEWS_PREFERENCES_KEY = 'fh.news.preferences'
+export type FilterType = 'all' | 'pending' | 'positive' | 'negative' | 'neutral'
+
+interface NewsPreferences {
+  source: string
+  filter: FilterType
+  ticker: string | null
+  query: string
+  activeId: number | null
+}
+
+export function readNewsPreferences(raw: string | null): NewsPreferences {
+  const defaults: NewsPreferences = { source: 'all', filter: 'all', ticker: null, query: '', activeId: null }
+  if (!raw) return defaults
+  try {
+    const saved = JSON.parse(raw)
+    return {
+      source: NEWS_SOURCES.some(s => s.key === saved.source) ? saved.source : 'all',
+      filter: ['pending', 'positive', 'negative', 'neutral'].includes(saved.filter) ? saved.filter : 'all',
+      ticker: typeof saved.ticker === 'string' && saved.ticker ? saved.ticker : null,
+      query: typeof saved.query === 'string' ? saved.query : '',
+      activeId: Number.isSafeInteger(saved.activeId) && saved.activeId > 0 ? saved.activeId : null,
+    }
+  } catch {
+    return defaults
+  }
+}
+
+export function matchesNews(news: News, query: string, filter: FilterType, ticker: string | null, zh: boolean) {
+  if (filter !== 'all' && getSentimentMeta(news.sentiment_score, zh).kind !== filter) return false
+  if (ticker && !news.stock_codes?.includes(ticker)) return false
+  return !query || news.title.toLowerCase().includes(query) ||
+    news.content?.toLowerCase().includes(query) ||
+    news.stock_codes?.some(code => code.toLowerCase().includes(query)) ||
+    getSourceDisplayName(news.source, zh).toLowerCase().includes(query)
+}
+
+// Keep the original order and tail even when fresh stories push rows out of the API window.
+export function feedUpdate(reading: News[], latest: News[]) {
+  if (!reading.length || reading === latest) return { items: latest, pending: [] }
+  const seen = new Set(reading.map(item => item.id))
+  // Rows appended after the last overlapping story are older backfills, e.g. after deletion.
+  const lastOverlap = latest.reduce((pos, item, i) => seen.has(item.id) ? i : pos, -1)
+  const pending = latest.filter((item, i) => (lastOverlap < 0 || i < lastOverlap) && !seen.has(item.id))
+  if (!pending.length) return { items: latest, pending }
+  const updates = new Map(latest.map(item => [item.id, item]))
+  return { items: reading.map(item => updates.get(item.id) ?? item), pending }
+}
+
+export function dailyPreview(data: KLineDataPoint[]) {
+  const sessions = data
+    .filter(point => Number.isFinite(point?.timestamp) && Number.isFinite(point.close) && point.close > 0 && point.date)
+    .sort((a, b) => a.timestamp - b.timestamp)
+  const last = sessions[sessions.length - 1]
+  if (!last) return null
+  const previous = sessions[sessions.length - 2]
+  const change = previous ? ((last.close - previous.close) * 100) / previous.close : null
+  return { close: last.close, date: last.date, change, prices: sessions.map(point => point.close) }
+}
 
 export const NEWS_SOURCES = [
   { key: 'all', nameZh: '全部来源', nameEn: 'All' },

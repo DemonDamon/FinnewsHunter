@@ -13,6 +13,7 @@ import {
   Calendar
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { confirmAction } from '@/components/ui/confirmAction'
 import { cn } from '@/lib/utils'
 import type { DebateSession } from '@/store/useDebateStore'
 import { useGlobalI18n } from '@/store/useLanguageStore'
@@ -330,9 +331,9 @@ const DebateHistorySidebar: React.FC<DebateHistorySidebarProps> = ({
                                 variant="ghost"
                                 size="icon"
                                 className="h-6 w-6 text-rose-400 hover:text-rose-500 hover:bg-rose-50"
-                                onClick={(e) => {
+                                onClick={async (e) => {
                                   e.stopPropagation()
-                                  if (confirm(t.stockDetail.deleteSessionConfirm)) {
+                                  if (await confirmAction(t.stockDetail.deleteSessionConfirm)) {
                                     onDeleteSession(session.id)
                                   }
                                 }}
@@ -363,8 +364,8 @@ const DebateHistorySidebar: React.FC<DebateHistorySidebarProps> = ({
             <Button
               variant="outline"
               size="sm"
-              onClick={() => {
-                if (confirm(t.stockDetail.clearAllHistoryConfirm)) {
+              onClick={async () => {
+                if (await confirmAction(t.stockDetail.clearAllHistoryConfirm, 'clear')) {
                   onClearHistory()
                 }
               }}

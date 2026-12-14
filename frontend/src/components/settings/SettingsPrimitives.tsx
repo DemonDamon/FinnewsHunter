@@ -52,12 +52,9 @@ export function SettingsCard({
   return (
     <section
       className={cn(
-        'rounded-xl bg-[var(--fh-surface)] p-5',
+        'settings-card min-w-0 rounded-xl border border-[var(--fh-border)] bg-[var(--fh-surface)] p-5',
         className
       )}
-      style={{
-        boxShadow: '0 0 0 1px var(--fh-sheet-ring), 0 1px 2px rgba(15, 23, 42, 0.03)',
-      }}
     >
       {(title || action) && (
         <div className="mb-4 flex flex-wrap items-start justify-between gap-4">
@@ -73,7 +70,7 @@ export function SettingsCard({
               </p>
             )}
           </div>
-          {action && <div className="shrink-0">{action}</div>}
+          {action && <div className="max-w-full">{action}</div>}
         </div>
       )}
       {children}
@@ -95,17 +92,17 @@ export function SettingRow({
   return (
     <div
       className={cn(
-        'flex flex-wrap items-center justify-between gap-4 py-3 first:pt-0 last:pb-0',
+        'settings-row flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-3 first:pt-0 last:pb-0',
         className
       )}
     >
-      <div className="min-w-0 flex-1">
+      <div className="min-w-0 flex-[1_1_160px]">
         <div className="text-[13px] font-medium text-[var(--fh-text)]">{label}</div>
         {hint && (
           <div className="mt-0.5 text-[12px] text-[var(--fh-text-secondary)]">{hint}</div>
         )}
       </div>
-      <div className="shrink-0">{children}</div>
+      <div className="min-w-0 max-w-full">{children}</div>
     </div>
   )
 }
@@ -120,13 +117,14 @@ export function SegmentedControl<T extends string>({
   onChange: (next: T) => void
 }) {
   return (
-    <div className="inline-flex items-center rounded-lg bg-[var(--fh-surface-muted)] p-0.5">
+    <div className="settings-segments inline-flex max-w-full flex-wrap items-center rounded-lg bg-[var(--fh-surface-muted)] p-0.5">
       {options.map((opt) => {
         const active = opt.value === value
         return (
           <button
             key={opt.value}
             type="button"
+            aria-pressed={active}
             onClick={() => onChange(opt.value)}
             className={cn(
               'rounded-[6px] px-3 py-1.5 text-[12px] font-medium transition-all',

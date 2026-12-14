@@ -1,60 +1,34 @@
-import { useEffect } from 'react'
-import { Outlet, Link, useLocation } from 'react-router-dom'
+import { useEffect, useRef, useState } from 'react'
+import { Outlet, Link, NavLink, useLocation, useNavigate } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
-import {
-  LayoutDashboard,
-  Newspaper,
-  TrendingUp,
-  Activity,
-  SlidersHorizontal,
-  Sigma,
-  Settings,
-} from 'lucide-react'
-import { cn } from '@/lib/utils'
+import { Menu, Monitor, Moon, Search, Settings, Sun, X } from 'lucide-react'
 import { llmApi } from '@/lib/api-client'
 import GlobalAgentDrawer from '@/components/GlobalAgentDrawer'
 import { NewsToolbarProvider, useNewsToolbar } from '@/context/NewsToolbarContext'
-import { useLanguageStore, useGlobalI18n } from '@/store/useLanguageStore'
+import { useLanguageStore } from '@/store/useLanguageStore'
 import { useSettingsStore } from '@/store/useSettingsStore'
+import { useResearchDesk } from '@/store/useResearchDesk'
+import { useThemePreference } from '@/theme/appearance'
+import { BrandMark } from './ResearchPanel'
+import './workspace.css'
 
-const primaryNav = [
-  { key: 'home', href: '/', icon: LayoutDashboard },
-  { key: 'news', href: '/news', icon: Newspaper },
-  { key: 'stock', href: '/stock', icon: TrendingUp },
+const pages = [
+  ['/', '市场概览', 'Overview'],
+  ['/news', '新闻流', 'News'],
+  ['/stock', '个股分析', 'Stocks'],
+  ['/alpha-mining', '因子研究', 'Factors'],
+  ['/agents', '智能体监控', 'Agents'],
+  ['/tasks', '采集任务', 'Tasks'],
 ] as const
 
-const quantNav = [
-  { key: 'alphaMining', href: '/alpha-mining', icon: Sigma },
-  { key: 'agents', href: '/agents', icon: Activity },
-  { key: 'tasks', href: '/tasks', icon: SlidersHorizontal },
-] as const
-
-const settingsNav = { key: 'settings', href: '/settings', icon: Settings } as const
-
-function BrandMark() {
-  return (
-    <span
-      className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[8px] bg-[var(--fh-ink-panel)] text-[var(--fh-ink-panel-text)] shadow-xs"
-      aria-hidden="true"
-    >
-      <svg viewBox="0 0 20 20" className="h-[15px] w-[15px]" fill="none">
-        <path
-          d="M3.5 14L7.5 9.5L11 12.2L16.5 6"
-          stroke="currentColor"
-          strokeWidth="1.9"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-        <path
-          d="M13 6H16.5V9.5"
-          stroke="currentColor"
-          strokeWidth="1.9"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-      </svg>
-    </span>
-  )
+function askAboutSelection() {
+  const selected = window.getSelection()
+  if (!selected?.rangeCount || !selected.toString().trim()) return false
+  const node = selected.getRangeAt(0).commonAncestorContainer
+  if (!document.querySelector('main')?.contains(node)) return false
+  window.dispatchEvent(new CustomEvent('fh:ask', { detail: selected.toString().trim() }))
+  selected.removeAllRanges()
+  return true
 }
 
 export default function MainLayout() {
@@ -67,138 +41,105 @@ export default function MainLayout() {
 
 function MainLayoutInner() {
   const location = useLocation()
+  const navigate = useNavigate()
   const { content } = useNewsToolbar()
-  const { lang } = useLanguageStore()
-  const t = useGlobalI18n()
-  const hydrateFromServer = useSettingsStore((s) => s.hydrateFromServer)
-
+  const zh = useLanguageStore(s => s.lang === 'zh')
+  const hydrate = useSettingsStore(s => s.hydrateFromServer)
+  const { assistantOpen, setAssistantOpen } = useResearchDesk()
+  const [theme, setTheme] = useThemePreference()
+  const [menu, setMenu] = useState(false)
+  const search = useRef<HTMLDialogElement>(null)
+  const shortcut = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘K' : 'Ctrl K'
   const { data: globalSettings } = useQuery({
     queryKey: ['global-settings'],
     queryFn: llmApi.getSettings,
     staleTime: 60 * 1000,
     retry: 1,
   })
+  useEffect(() => {
+    if (globalSettings) hydrate(globalSettings)
+  }, [globalSettings, hydrate])
 
   useEffect(() => {
-    if (globalSettings) {
-      hydrateFromServer(globalSettings)
+    const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.isComposing) return
+      if (e.key === 'Escape') setMenu(false)
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault()
+        if (!search.current?.open && !document.querySelector('dialog.fh-confirm[open], [role="dialog"][data-state="open"]') && !askAboutSelection()) {
+          const field = document.querySelector<HTMLTextAreaElement>('.fh-research-panel[open] form textarea')
+          if (assistantOpen && field && document.activeElement === field) setAssistantOpen(false)
+          else {
+            setAssistantOpen(true)
+            requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>('.fh-research-panel[open] form textarea')?.focus())
+          }
+        }
+      }
     }
-  }, [globalSettings, hydrateFromServer])
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [assistantOpen, setAssistantOpen])
 
-  const isNewsPage =
-    location.pathname === '/news' || location.pathname.startsWith('/news/')
-  const hasNewsHeader = isNewsPage && Boolean(content.left || content.right)
-
-  const renderNavItem = (
-    item: (typeof primaryNav)[number] | (typeof quantNav)[number] | typeof settingsNav
-  ) => {
-    const Icon = item.icon
-    const name = t.nav[item.key as keyof typeof t.nav]
-    const isActive =
-      location.pathname === item.href ||
-      (item.href !== '/' && location.pathname.startsWith(item.href))
-
-    return (
-      <Link
-        key={item.key}
-        to={item.href}
-        // Mouse clicks must not leave the link focused: browsers (notably
-        // Safari/WebKit) paint a thick native focus ring that flashes on
-        // every navigation click. Keyboard activation (detail === 0) keeps focus.
-        onClick={(e) => {
-          if (e.detail > 0) e.currentTarget.blur()
-        }}
-        className={cn(
-          'group flex h-[34px] items-center gap-2.5 rounded-lg px-2.5 text-[13px] transition-all duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--fh-accent-border)]',
-          isActive
-            ? 'bg-[var(--fh-surface)] font-medium text-[var(--fh-text)]'
-            : 'text-[var(--fh-text-secondary)] hover:bg-[var(--fh-surface-hover)] hover:text-[var(--fh-text)]'
-        )}
-        style={isActive ? { boxShadow: 'var(--fh-pill-shadow)' } : undefined}
-      >
-        <Icon
-          className={cn(
-            'h-[15px] w-[15px] shrink-0 transition-colors',
-            isActive
-              ? 'text-[var(--fh-accent)]'
-              : 'text-[var(--fh-text-secondary)]/85 group-hover:text-[var(--fh-text)]'
-          )}
-          strokeWidth={isActive ? 2 : 1.75}
-        />
-        <span className="truncate">{name}</span>
-      </Link>
-    )
-  }
+  const hasNewsHeader = location.pathname === '/news' && Boolean(content.left || content.right)
+  const label = zh ? '搜索股票或新闻' : 'Search stocks or news'
+  const assistant = zh ? (assistantOpen ? '关闭研究助手' : '打开全局助手') : (assistantOpen ? 'Close assistant' : 'Open global assistant')
+  const themeName = zh ? '切换主题' : 'Switch theme'
 
   return (
-    <div className="fh-app flex h-screen overflow-hidden bg-[var(--fh-rail)] text-[var(--fh-text)]">
-      {/* Borderless Tonal Sidebar Rail */}
-      <aside className="flex w-[228px] shrink-0 flex-col bg-[var(--fh-rail)] px-3 pb-2 pt-3.5">
-        {/* Brand Lockup */}
-        <div className="mb-5 flex items-center px-2">
-          <Link
-            to="/"
-            onClick={(e) => {
-              if (e.detail > 0) e.currentTarget.blur()
-            }}
-            className="flex items-center gap-2.5 rounded-md focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--fh-accent-border)]"
-          >
-            <BrandMark />
-            <span className="text-[14.5px] font-semibold tracking-[-0.02em] text-[var(--fh-text)]">
-              FinnewsHunter
-            </span>
-          </Link>
-        </div>
-
-        {/* Navigation Groups. The scroll container carries 6px of inline
-            padding compensated by negative margin: without it, overflow-y-auto
-            clips the active pill's 1px outer shadow on the left/right edges,
-            making clicked items look shaved flat on both sides. */}
-        <nav className="-mx-1.5 flex flex-1 flex-col overflow-y-auto px-1.5 pb-1.5">
-          <div>
-            <div className="mb-1.5 px-2.5 text-[11px] font-medium tracking-wide text-[var(--fh-text-secondary)]/70">
-              {lang === 'zh' ? '市场与情报' : 'Market'}
-            </div>
-            <div className="space-y-0.5">{primaryNav.map(renderNavItem)}</div>
-          </div>
-
-          <div className="mt-6">
-            <div className="mb-1.5 px-2.5 text-[11px] font-medium tracking-wide text-[var(--fh-text-secondary)]/70">
-              {lang === 'zh' ? '量化与系统' : 'Quant & System'}
-            </div>
-            <div className="space-y-0.5">{quantNav.map(renderNavItem)}</div>
-          </div>
-
-          {/* Settings is the last navigation row, pinned to the very bottom. */}
-          <div className="mt-auto pt-6">{renderNavItem(settingsNav)}</div>
+    <div className="fh-app">
+      <header className="fh-masthead">
+        <button className="fh-icon fh-menu" aria-label={zh ? '导航' : 'Menu'} aria-expanded={menu} onClick={() => setMenu(!menu)}>
+          {menu ? <X /> : <Menu />}
+        </button>
+        <Link to="/" className="fh-brand" onClick={() => setMenu(false)}>
+          <BrandMark className="w-10" /><span>Finnews<b>Hunter</b></span>
+        </Link>
+        <nav data-open={menu} aria-label={zh ? '主导航' : 'Main'}>
+          {pages.map(([path, cn, en]) => (
+            <NavLink key={path} to={path} end={path === '/'} onClick={() => setMenu(false)}>{zh ? cn : en}</NavLink>
+          ))}
         </nav>
-      </aside>
-
-      {/* Elevated Rounded Inset Workspace Sheet (Zero harsh grid lines) */}
-      <div
-        className="flex min-w-0 flex-1 pb-3 pl-0 pr-4 pt-3 transition-[padding-right] duration-300"
-        style={{ paddingRight: 'max(16px, max(var(--fh-global-agent-w, 0px), var(--fh-stock-drawer-w, 0px)))' }}
-      >
-        <div
-          className="fh-sheet flex min-w-0 flex-1 flex-col overflow-hidden rounded-2xl bg-[var(--fh-bg)]"
-          style={{
-            boxShadow: '0 0 0 1px var(--fh-sheet-ring), 0 1px 8px rgba(15, 23, 42, 0.03)',
-          }}
-        >
-          {hasNewsHeader && (
-            <header className="flex h-13 shrink-0 items-center justify-between gap-4 bg-[var(--fh-bg)] px-6 pt-2">
-              <div className="flex min-w-0 flex-1 items-center gap-3">
-                {content.left && <div className="w-full max-w-md">{content.left}</div>}
-              </div>
-              <div className="flex shrink-0 items-center gap-2">{content.right}</div>
-            </header>
-          )}
-
-          <main className="flex-1 overflow-auto bg-[var(--fh-bg)]">
-            <Outlet />
-          </main>
-        </div>
+        <button className="fh-search" aria-label={label} onClick={() => { setMenu(false); search.current?.showModal() }}>
+          <Search size={16} /><span>{label}</span>
+        </button>
+        <button className="fh-icon fh-theme" title={themeName} aria-label={themeName} onClick={() => setTheme(theme === 'system' ? 'light' : theme === 'light' ? 'dark' : 'system')}>
+          {theme === 'system' ? <Monitor /> : theme === 'light' ? <Sun /> : <Moon />}
+        </button>
+        <NavLink className="fh-icon" to="/settings" aria-label={zh ? '设置' : 'Settings'} onClick={() => setMenu(false)}><Settings /></NavLink>
+        <button className="fh-assist-trigger" title={`${assistant} (${shortcut})`} aria-label={assistant} aria-expanded={assistantOpen}
+          onMouseDown={e => e.preventDefault()}
+          onClick={() => { setMenu(false); if (!askAboutSelection()) setAssistantOpen(!assistantOpen) }}>
+          <BrandMark className="w-6" /><span>{zh ? '研究助手' : 'Assistant'}</span><kbd>{shortcut}</kbd>
+        </button>
+      </header>
+      <div className="fh-sheet" onPointerDown={() => setMenu(false)}>
+        {hasNewsHeader && (
+          <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 px-4 pt-4 sm:px-7">
+            <div className="min-w-0 max-w-md flex-auto">{content.left}</div>
+            <div className="flex flex-wrap items-center gap-2">{content.right}</div>
+          </header>
+        )}
+        <main className="min-h-0 flex-1 overflow-auto"><Outlet /></main>
       </div>
+      <dialog ref={search} className="fh-search-dialog" aria-label={label}>
+        <form onSubmit={e => {
+          e.preventDefault()
+          const query = String(new FormData(e.currentTarget).get('query') || '').trim()
+          if (!query) return
+          const destination = (e.nativeEvent as SubmitEvent).submitter?.getAttribute('value') ?? 'stock'
+          search.current?.close()
+          navigate(`/${destination}?q=${encodeURIComponent(query)}`)
+        }}>
+          <div className="flex items-center gap-3">
+            <Search size={20} /><input name="query" required aria-label={label} placeholder={label} className="min-w-0 flex-1 bg-transparent py-2 outline-none" />
+            <button type="button" className="fh-icon" aria-label={zh ? '关闭' : 'Close'} onClick={() => search.current?.close()}><X /></button>
+          </div>
+          <div className="mt-4 flex gap-2">
+            <button value="stock">{zh ? '查个股' : 'Stocks'} ↵</button>
+            <button value="news">{zh ? '搜新闻' : 'News'}</button>
+          </div>
+        </form>
+      </dialog>
       <GlobalAgentDrawer />
     </div>
   )

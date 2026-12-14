@@ -1,8 +1,8 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
-  <!-- FinnewsHunter brand mark: matches BrandMark in src/layout/MainLayout.tsx
-       (ink panel #0F172A rounded square + white rising-trend arrow).
-       Stroke is bolder than the in-app mark so it stays legible at 16px tab size. -->
-  <rect width="32" height="32" rx="7" fill="#0F172A"/>
-  <path d="M7.5 21.5 L12.8 15.8 L16.8 18.8 L24 10" fill="none" stroke="#FFFFFF" stroke-width="2.7" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M19.2 10 H24 V14.8" fill="none" stroke="#FFFFFF" stroke-width="2.7" stroke-linecap="round" stroke-linejoin="round"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-120 -120 240 240" fill="#174af5">
+  <style>@media (prefers-color-scheme:dark){svg{fill:#78a2ff}}</style>
+  <path d="M-117 0C-80-53-42-77 0-77 40-77 77-54 109-18 77-40 37-60 0-60A60 60 0 0 0-60 0V12L-76-4-97 17Z"/>
+  <path transform="rotate(180)" d="M-117 0C-80-53-42-77 0-77 40-77 77-54 109-18 77-40 37-60 0-60A60 60 0 0 0-60 0V12L-76-4-97 17Z"/>
+  <circle r="49"/>
+  <path stroke="white" stroke-width="5" d="M-22-26V21M0-18V39M22-34V11"/>
+  <path stroke="white" stroke-width="13" d="M-22-17V9M0-7V27M22-21V1"/>
 </svg>

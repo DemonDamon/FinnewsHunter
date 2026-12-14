@@ -3,41 +3,17 @@
  * 使用 klinecharts 库展示专业的 K 线图
  * 支持：蜡烛图、成交量、MA均线、MACD等
  */
-import { useEffect, useRef, useCallback, useState } from 'react'
-import { init, dispose, registerLocale } from 'klinecharts'
+import { useEffect, useRef, useState } from 'react'
+import {
+  init, dispose, registerLocale, ActionType, DomPosition, CandleType, LineType, PolygonType,
+  TooltipShowRule, TooltipShowType, YAxisPosition, YAxisType,
+} from 'klinecharts'
 import type { Chart } from 'klinecharts'
 import type { KLineDataPoint } from '@/types/api'
 import { cn } from '@/lib/utils'
 import { useLanguageStore } from '@/store/useLanguageStore'
 import { hexToRgba, tokensFor, useAppearanceMode } from '@/theme/appearance'
-
-// 注册语言包（使用动态语言）
-const registerKLineLocales = () => {
-  const { lang } = useLanguageStore.getState();
-  const t = globalI18n[lang];
-  
-  registerLocale('zh-CN', {
-    time: `${t.stockDetail.timeLabel}：`,
-    open: `${t.stockDetail.openLabel}：`,
-    high: `${t.stockDetail.highLabel}：`,
-    low: `${t.stockDetail.lowLabel}：`,
-    close: `${t.stockDetail.closeLabel}：`,
-    volume: `${t.stockDetail.volumeLabel}：`,
-    turnover: '额：',
-    change: '涨跌：',
-  })
-
-  registerLocale('en-US', {
-    time: `${t.stockDetail.timeLabel}: `,
-    open: `${t.stockDetail.openLabel}: `,
-    high: `${t.stockDetail.highLabel}: `,
-    low: `${t.stockDetail.lowLabel}: `,
-    close: `${t.stockDetail.closeLabel}: `,
-    volume: `${t.stockDetail.volumeLabel}: `,
-    turnover: 'Turnover: ',
-    change: 'Change: ',
-  })
-}
+import { marketLabel, projectMarkers, type NewsMarker } from './stockChartData'
 
 // 初始化注册
 registerLocale('zh-CN', {
@@ -64,12 +40,16 @@ registerLocale('en-US', {
 
 interface KLineChartProps {
   data: KLineDataPoint[]
-  height?: number
+  height?: number | string
   className?: string
   showVolume?: boolean
   showMA?: boolean
   showMACD?: boolean
   period?: 'daily' | '1m' | '5m' | '15m' | '30m' | '60m'  // 添加周期参数
+  markers?: NewsMarker[]
+  focus?: { dataIndex: number; locate: boolean }
+  onMarkerClick?: (marker: NewsMarker) => void
+  expanded?: boolean
 }
 
 export default function KLineChart({
@@ -80,38 +60,19 @@ export default function KLineChart({
   showMA = true,
   showMACD = false,
   period = 'daily',
+  markers,
+  focus,
+  onMarkerClick,
+  expanded = false,
 }: KLineChartProps) {
   const { lang } = useLanguageStore()
   const mode = useAppearanceMode()
   const containerRef = useRef<HTMLDivElement>(null)
-  const chartRef = useRef<Chart | null>(null)
-  const [isInitialized, setIsInitialized] = useState(false)
-
-  // 转换数据格式 - klinecharts 需要的格式
-  const formatData = useCallback((rawData: KLineDataPoint[]) => {
-    return rawData.map((item) => ({
-      timestamp: item.timestamp,
-      open: item.open,
-      high: item.high,
-      low: item.low,
-      close: item.close,
-      volume: item.volume,
-      turnover: item.turnover,
-    }))
-  }, [])
+  const [instance, setInstance] = useState<Chart | null>(null)
 
   // 初始化图表
   useEffect(() => {
     if (!containerRef.current) return
-
-    // 重置初始化状态
-    setIsInitialized(false)
-
-    // 销毁旧图表
-    if (chartRef.current) {
-      dispose(chartRef.current)
-      chartRef.current = null
-    }
 
     const appearance = tokensFor(mode)
     // 中国 A 股风格样式：红涨绿跌，颜色来自共享外观 token
@@ -122,17 +83,17 @@ export default function KLineChart({
           show: true,
           size: 1,
           color: appearance.grid,
-          style: 'dashed' as const,
+          style: LineType.Dashed,
         },
         vertical: {
           show: true,
           size: 1,
           color: appearance.grid,
-          style: 'dashed' as const,
+          style: LineType.Dashed,
         },
       },
       candle: {
-        type: 'candle_solid' as const,
+        type: CandleType.CandleSolid,
         bar: {
           upColor: appearance.up,
           downColor: appearance.down,
@@ -169,13 +130,13 @@ export default function KLineChart({
             noChangeColor: appearance.flat,
             line: {
               show: true,
-              style: 'dashed' as const,
+              style: LineType.Dashed,
               dashedValue: [4, 4],
               size: 1,
             },
             text: {
               show: true,
-              style: 'fill' as const,
+              style: PolygonType.Fill,
               size: 12,
               paddingLeft: 4,
               paddingTop: 4,
@@ -191,11 +152,13 @@ export default function KLineChart({
           },
         },
         tooltip: {
-          showRule: 'always' as const,
-          showType: 'standard' as const,
+          showRule: TooltipShowRule.FollowCross,
+          showType: TooltipShowType.Standard,
+          text: { color: appearance.text },
         },
       },
       indicator: {
+        tooltip: { showRule: TooltipShowRule.FollowCross, text: { color: appearance.text } },
         ohlc: {
           upColor: appearance.up,
           downColor: appearance.down,
@@ -203,8 +166,8 @@ export default function KLineChart({
         },
         bars: [
           {
-            style: 'fill' as const,
-            borderStyle: 'solid' as const,
+            style: PolygonType.Fill,
+            borderStyle: LineType.Solid,
             borderSize: 1,
             borderDashedValue: [2, 2],
             upColor: hexToRgba(appearance.up, 0.7),
@@ -213,11 +176,11 @@ export default function KLineChart({
           },
         ],
         lines: [
-          { style: 'solid' as const, smooth: false, size: 1, dashedValue: [2, 2], color: appearance.series[0] },
-          { style: 'solid' as const, smooth: false, size: 1, dashedValue: [2, 2], color: appearance.series[1] },
-          { style: 'solid' as const, smooth: false, size: 1, dashedValue: [2, 2], color: appearance.series[2] },
-          { style: 'solid' as const, smooth: false, size: 1, dashedValue: [2, 2], color: appearance.series[3] },
-          { style: 'solid' as const, smooth: false, size: 1, dashedValue: [2, 2], color: appearance.series[4] },
+          { style: LineType.Solid, smooth: false, size: 1, dashedValue: [2, 2], color: appearance.series[0] },
+          { style: LineType.Solid, smooth: false, size: 1, dashedValue: [2, 2], color: appearance.series[1] },
+          { style: LineType.Solid, smooth: false, size: 1, dashedValue: [2, 2], color: appearance.series[2] },
+          { style: LineType.Solid, smooth: false, size: 1, dashedValue: [2, 2], color: appearance.series[3] },
+          { style: LineType.Solid, smooth: false, size: 1, dashedValue: [2, 2], color: appearance.series[4] },
         ],
       },
       xAxis: {
@@ -245,8 +208,8 @@ export default function KLineChart({
       yAxis: {
         show: true,
         size: 'auto' as const,
-        position: 'right' as const,
-        type: 'normal' as const,
+        position: YAxisPosition.Right,
+        type: YAxisType.Normal,
         inside: false,
         reverse: false,
         axisLine: {
@@ -274,19 +237,19 @@ export default function KLineChart({
           show: true,
           line: {
             show: true,
-            style: 'dashed' as const,
+            style: LineType.Dashed,
             dashedValue: [4, 2],
             size: 1,
             color: appearance.crosshair,
           },
           text: {
             show: true,
-            style: 'fill' as const,
+            style: PolygonType.Fill,
             color: '#FFFFFF',
             size: 12,
             family: 'Helvetica Neue',
             weight: 'normal',
-            borderStyle: 'solid' as const,
+            borderStyle: LineType.Solid,
             borderDashedValue: [2, 2],
             borderSize: 1,
             borderColor: appearance.axis,
@@ -302,19 +265,19 @@ export default function KLineChart({
           show: true,
           line: {
             show: true,
-            style: 'dashed' as const,
+            style: LineType.Dashed,
             dashedValue: [4, 2],
             size: 1,
             color: appearance.crosshair,
           },
           text: {
             show: true,
-            style: 'fill' as const,
+            style: PolygonType.Fill,
             color: '#FFFFFF',
             size: 12,
             family: 'Helvetica Neue',
             weight: 'normal',
-            borderStyle: 'solid' as const,
+            borderStyle: LineType.Solid,
             borderDashedValue: [2, 2],
             borderSize: 1,
             borderColor: appearance.axis,
@@ -332,32 +295,13 @@ export default function KLineChart({
     // 创建图表
     const chart = init(containerRef.current, {
       locale: lang === 'zh' ? 'zh-CN' : 'en-US',
+      timezone: 'Asia/Shanghai',
       styles,
     })
 
     if (chart) {
-      chartRef.current = chart
-      
-      // 设置自定义时间格式化
       chart.setCustomApi({
-        formatDate: (dateTimeFormat: any, timestamp: number, format: string, type: number) => {
-          const date = new Date(timestamp)
-          
-          // 日线：只显示日期
-          if (period === 'daily') {
-            const year = date.getFullYear()
-            const month = String(date.getMonth() + 1).padStart(2, '0')
-            const day = String(date.getDate()).padStart(2, '0')
-            return `${month}-${day}`  // 简化为月-日
-          }
-          
-          // 分钟线：显示月-日 时:分
-          const month = String(date.getMonth() + 1).padStart(2, '0')
-          const day = String(date.getDate()).padStart(2, '0')
-          const hours = String(date.getHours()).padStart(2, '0')
-          const minutes = String(date.getMinutes()).padStart(2, '0')
-          return `${month}-${day} ${hours}:${minutes}`
-        },
+        formatDate: (_, timestamp) => marketLabel(timestamp).slice(5, period === 'daily' ? 10 : 16),
       })
       
       // 设置右侧留白为最小，让 K 线尽量占满
@@ -370,7 +314,7 @@ export default function KLineChart({
 
       // 添加成交量指标 - 在独立的副图面板
       if (showVolume) {
-        chart.createIndicator('VOL')
+        chart.createIndicator('VOL', false, { height: 80 })
       }
 
       // 添加 MACD 指标 - 在独立的副图面板
@@ -378,46 +322,102 @@ export default function KLineChart({
         chart.createIndicator('MACD')
       }
 
-      // 如果有数据，立即应用
-      if (data && data.length > 0) {
-        try {
-          const formattedData = formatData(data)
-          chart.applyNewData(formattedData)
-        } catch (error) {
-          console.error('Failed to apply initial chart data:', error)
-        }
-      }
-
-      setIsInitialized(true)
+      setInstance(chart)
+      return () => dispose(chart)
     }
+  }, [mode, showVolume, showMA, showMACD, period, lang])
 
-    return () => {
-      setIsInitialized(false)
-      if (chartRef.current) {
-        dispose(chartRef.current)
-        chartRef.current = null
-      }
-    }
-  }, [mode, showVolume, showMA, showMACD, period, lang, data, formatData])
-
-  // 更新数据 - 当图表初始化完成且有数据时应用
   useEffect(() => {
-    if (!chartRef.current || !isInitialized || !data || data.length === 0) return
+    instance?.applyNewData(data, false)
+  }, [instance, data])
 
-    try {
-      const formattedData = formatData(data)
-      chartRef.current.applyNewData(formattedData)
-    } catch (error) {
-      console.error('Failed to apply chart data:', error)
+  useEffect(() => {
+    if (!instance) return
+    instance.setBarSpace(expanded ? 16 : 9)
+  }, [instance, expanded])
+
+  const [positions, setPositions] = useState<ReturnType<typeof projectMarkers>>([])
+  const [focusX, setFocusX] = useState<number>()
+  useEffect(() => {
+    const container = containerRef.current
+    if (!instance || !container) return
+    let frame = 0
+    let reveal = true
+    const pixel = (dataIndex: number) => {
+      const point = instance.convertToPixel({ dataIndex }, { paneId: 'candle_pane' })
+      return Array.isArray(point) ? undefined : point.x
     }
-  }, [data, isInitialized, formatData])
+    const project = () => {
+      frame = 0
+      const pane = instance.getSize('candle_pane', DomPosition.Main)
+      if (!pane?.width) return
+      const x = focus && pixel(focus.dataIndex)
+      if (reveal && x != null && (focus?.locate || x < 0 || x >= pane.width)) {
+        // v9 scrollToDataIndex aligns to the right edge. Center the actual
+        // pixel instead, then recompute after any axis-width adjustments.
+        instance.scrollByDistance(pane.width / 2 - x)
+      }
+      reveal = false
+      const selected = focus && pixel(focus.dataIndex)
+      setFocusX(selected != null && selected >= 0 && selected < pane.width ? selected : undefined)
+      if (markers) setPositions(projectMarkers(markers, pane.width, pixel))
+    }
+    const schedule = () => {
+      if (!frame) frame = requestAnimationFrame(project)
+    }
+    const resize = () => {
+      if (!container.clientWidth || !container.clientHeight) return
+      instance.resize()
+      reveal = true
+      schedule()
+    }
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(resize)
+    observer?.observe(container)
+    if (!observer) window.addEventListener('resize', resize)
+    instance.subscribeAction(ActionType.OnVisibleRangeChange, schedule)
+    instance.subscribeAction(ActionType.OnDataReady, schedule)
+    schedule()
+    return () => {
+      observer?.disconnect()
+      window.removeEventListener('resize', resize)
+      instance.unsubscribeAction(ActionType.OnVisibleRangeChange, schedule)
+      instance.unsubscribeAction(ActionType.OnDataReady, schedule)
+      cancelAnimationFrame(frame)
+    }
+  }, [instance, markers, focus, expanded])
 
   return (
-    <div
-      ref={containerRef}
-      className={cn('w-full rounded-lg overflow-hidden bg-[var(--fh-surface)]', className)}
-      style={{ height }}
-    />
+    <div className={cn('relative min-w-0 w-full overflow-hidden', className)}>
+      {!!markers?.length && (
+        <div className="relative h-7">
+          {positions.map(marker => {
+            const active = marker.dataIndex === focus?.dataIndex
+            const label = `${data[marker.dataIndex]?.date ?? marker.day} · ${marker.count} ${lang === 'zh' ? '条报道' : 'reports'}`
+            return (
+              <button
+                type="button" key={marker.dataIndex} title={label} aria-label={label} aria-pressed={active}
+                className="group absolute inset-y-0 flex -translate-x-1/2 items-center justify-center text-[var(--fh-accent)]"
+                style={{ left: marker.x, width: marker.width }}
+                onClick={() => onMarkerClick?.(marker)}
+              >
+                <span className={`rounded-full bg-current group-hover:ring-2 group-hover:ring-[var(--fh-accent-border)] ${active ? 'ring-2 ring-[var(--fh-accent-border)]' : ''}`}
+                  style={{ width: Math.min(marker.width - 1, active ? 11 : 7), aspectRatio: 1 }} />
+              </button>
+            )
+          })}
+        </div>
+      )}
+      <div ref={containerRef} className="w-full min-w-0" style={{ height }} />
+      {focus && focusX != null && data[focus.dataIndex] && (
+        <>
+          <div aria-hidden className="pointer-events-none absolute bottom-5 top-4 border-l border-dashed border-[var(--fh-accent)]" style={{ left: focusX }} />
+          <span aria-hidden className="pointer-events-none absolute bottom-0 -translate-x-1/2 whitespace-nowrap rounded bg-[var(--fh-accent)] px-1.5 py-0.5 text-[11px] tabular-nums text-[var(--fh-bg)]"
+            style={{ left: `clamp(56px, ${focusX}px, 100% - 56px)` }}>
+            {data[focus.dataIndex].date.slice(5)}
+          </span>
+        </>
+      )}
+    </div>
   )
 }
 

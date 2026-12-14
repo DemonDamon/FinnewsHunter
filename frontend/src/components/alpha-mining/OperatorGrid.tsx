@@ -64,7 +64,7 @@ const getOperatorIcon = (name: string): React.ReactNode => {
 };
 
 // 获取操作符定义（支持国际化）
-const getOperators = (t: any): Operator[] => [
+const getOperators = (t: ReturnType<typeof useGlobalI18n>): Operator[] => [
   // 算术运算 (4)
   { name: 'ADD', arity: 2, description: t.alphaMining.operators.add, category: 'arithmetic', example: 'ADD(x, y) = x + y', icon: getOperatorIcon('ADD') },
   { name: 'SUB', arity: 2, description: t.alphaMining.operators.sub, category: 'arithmetic', example: 'SUB(x, y) = x - y', icon: getOperatorIcon('SUB') },
@@ -101,7 +101,7 @@ const getOperators = (t: any): Operator[] => [
 const FEATURES = ['RET', 'VOL', 'VOLUME_CHG', 'TURNOVER', 'SENTIMENT', 'NEWS_COUNT'];
 
 // 获取类别配置（支持国际化）
-const getCategoryConfig = (t: any): Record<OperatorCategory, { label: string; color: string; bgColor: string }> => ({
+const getCategoryConfig = (t: ReturnType<typeof useGlobalI18n>): Record<OperatorCategory, { label: string; color: string; bgColor: string }> => ({
   arithmetic: {
     label: t.alphaMining.operators.categoryArithmetic,
     color: 'text-sky-600 dark:text-sky-400',
@@ -144,7 +144,6 @@ const OperatorGrid: React.FC<OperatorGridProps> = ({
   const OPERATORS = getOperators(t);
   const CATEGORY_CONFIG = getCategoryConfig(t);
   const [selectedCategory, setSelectedCategory] = useState<OperatorCategory | 'all'>('all');
-  const [hoveredOp, setHoveredOp] = useState<string | null>(null);
 
   // 按类别过滤
   const filteredOperators = selectedCategory === 'all' 
@@ -162,22 +161,22 @@ const OperatorGrid: React.FC<OperatorGridProps> = ({
     <div className="space-y-4 fh-cq">
       {/* 类别筛选 */}
       <div className="flex flex-wrap gap-2">
-        <Badge
-          variant={selectedCategory === 'all' ? 'default' : 'outline'}
-          className="cursor-pointer"
+        <button
+          aria-pressed={selectedCategory === 'all'}
+          className="alpha-token"
           onClick={() => setSelectedCategory('all')}
         >
           {t.alphaMining.operators.all} ({OPERATORS.length})
-        </Badge>
+        </button>
         {(Object.entries(CATEGORY_CONFIG) as [OperatorCategory, typeof CATEGORY_CONFIG.arithmetic][]).map(([key, config]) => (
-          <Badge
+          <button
             key={key}
-            variant={selectedCategory === key ? 'default' : 'outline'}
-            className={`cursor-pointer ${selectedCategory === key ? '' : config.color}`}
+            aria-pressed={selectedCategory === key}
+            className="alpha-token"
             onClick={() => setSelectedCategory(key)}
           >
             {config.label} ({OPERATORS.filter(o => o.category === key).length})
-          </Badge>
+          </button>
         ))}
       </div>
 
@@ -190,11 +189,7 @@ const OperatorGrid: React.FC<OperatorGridProps> = ({
               key={feature}
               whileHover={{ scale: 1.05 }}
               whileTap={{ scale: 0.95 }}
-              className={`font-mono-num rounded-md border px-2.5 py-1 text-xs font-medium transition-colors ${
-                idx < 4
-                  ? 'border-sky-500/20 bg-sky-500/10 text-sky-600 hover:bg-sky-500/15 dark:text-sky-400'
-                  : 'border-[var(--fh-accent-border)] bg-[var(--fh-accent-soft)] text-[var(--fh-accent)] hover:opacity-90'
-              }`}
+              className="alpha-token font-mono-num"
               onClick={() => onFeatureClick?.(feature)}
               title={idx < 4 ? t.alphaMining.operators.techFeature : t.alphaMining.operators.sentimentFeature}
             >
@@ -209,7 +204,7 @@ const OperatorGrid: React.FC<OperatorGridProps> = ({
         // 分组显示
         Object.entries(groupedOperators).map(([category, ops]) => (
           <div key={category}>
-            <h4 className={`text-sm font-medium mb-2 ${CATEGORY_CONFIG[category as OperatorCategory].color}`}>
+            <h4 className="text-xs font-medium mb-2 text-[var(--fh-text-secondary)]">
               {CATEGORY_CONFIG[category as OperatorCategory].label}
             </h4>
             <div className={`fh-op-grid ${compact ? 'fh-op-grid-compact' : ''}`}>
@@ -218,9 +213,6 @@ const OperatorGrid: React.FC<OperatorGridProps> = ({
                   key={op.name}
                   operator={op}
                   compact={compact}
-                  isHovered={hoveredOp === op.name}
-                  onHover={() => setHoveredOp(op.name)}
-                  onLeave={() => setHoveredOp(null)}
                   onClick={() => onOperatorClick?.(op.name)}
                 />
               ))}
@@ -235,9 +227,6 @@ const OperatorGrid: React.FC<OperatorGridProps> = ({
               key={op.name}
               operator={op}
               compact={compact}
-              isHovered={hoveredOp === op.name}
-              onHover={() => setHoveredOp(op.name)}
-              onLeave={() => setHoveredOp(null)}
               onClick={() => onOperatorClick?.(op.name)}
             />
           ))}
@@ -256,23 +245,25 @@ const OperatorGrid: React.FC<OperatorGridProps> = ({
 interface OperatorCardProps {
   operator: Operator;
   compact?: boolean;
-  isHovered: boolean;
-  onHover: () => void;
-  onLeave: () => void;
   onClick: () => void;
 }
 
 const OperatorCard: React.FC<OperatorCardProps> = ({
   operator,
   compact,
-  isHovered,
-  onHover,
-  onLeave,
   onClick,
 }) => {
   const t = useGlobalI18n();
   const CATEGORY_CONFIG = getCategoryConfig(t);
   const config = CATEGORY_CONFIG[operator.category];
+
+  if (compact) {
+    return (
+      <button className="alpha-token font-mono" title={`${operator.description} · ${operator.example}`} onClick={onClick}>
+        {operator.name}
+      </button>
+    );
+  }
 
   return (
     <motion.div
@@ -281,14 +272,8 @@ const OperatorCard: React.FC<OperatorCardProps> = ({
       className={`
         ${config.bgColor}
         min-w-0 rounded-lg cursor-pointer transition-all duration-200
-        ${isHovered ? 'shadow-md ring-2 ring-offset-1' : ''}
-        ${compact ? 'p-2' : 'p-3'}
+        p-3 hover:shadow-md
       `}
-      style={{ 
-        '--tw-ring-color': isHovered ? config.color.replace('text-', 'rgb(var(--') + ')' : undefined 
-      } as React.CSSProperties}
-      onMouseEnter={onHover}
-      onMouseLeave={onLeave}
       onClick={onClick}
     >
       <div className="flex items-center gap-2">

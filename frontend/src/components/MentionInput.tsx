@@ -3,7 +3,6 @@ import {
   TrendingUp, 
   TrendingDown, 
   Briefcase, 
-  Search, 
   Database, 
   Globe, 
   Chrome,
@@ -127,7 +126,6 @@ const MentionInput: React.FC<MentionInputProps> = ({
   const t = useGlobalI18n()
   const defaultPlaceholder = placeholder || t.mentionInput.placeholder
   const [showPopup, setShowPopup] = useState(false)
-  const [popupPosition, setPopupPosition] = useState({ top: 0, left: 0 })
   const [selectedIndex, setSelectedIndex] = useState(0)
   const [mentionQuery, setMentionQuery] = useState('')
   const [mentionStartPos, setMentionStartPos] = useState(-1)
@@ -198,15 +196,6 @@ const MentionInput: React.FC<MentionInputProps> = ({
         setMentionStartPos(lastAtIndex)
         setShowPopup(true)
         setSelectedIndex(0)
-        
-        // 计算弹窗位置
-        if (inputRef.current) {
-          const rect = inputRef.current.getBoundingClientRect()
-          setPopupPosition({
-            top: rect.top - 8, // 在输入框上方显示
-            left: rect.left
-          })
-        }
         return
       }
     }
