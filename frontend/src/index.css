@@ -450,6 +450,21 @@ html.dark .hover\:bg-slate-50:hover {
   .fh-provider-detail { grid-column: span 8 / span 8; }
 }
 
+/* Stock news cards follow the squeezed content width. The docked assistant
+   does not change the viewport, so lg:grid-cols-3 stays on and sentiment
+   chips wrap one character per line. */
+.fh-news-grid {
+  display: grid;
+  gap: 1rem;
+  grid-template-columns: minmax(0, 1fr);
+}
+@container (min-width: 520px) {
+  .fh-news-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@container (min-width: 860px) {
+  .fh-news-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+
 /* Debate drawer open -> global FAB hides (it would float over the panel) */
 body:has(aside[aria-label='智能体辩论'].translate-x-0) .fh-global-fab {
   display: none;

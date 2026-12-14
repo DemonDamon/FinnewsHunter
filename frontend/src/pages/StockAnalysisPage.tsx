@@ -2497,9 +2497,9 @@ export default function StockAnalysisPage() {
               </div>
             ) : newsList && newsList.length > 0 ? (
               newsExpanded ? (
-                <div className="space-y-4">
-                  {/* 卡片 Grid 布局 */}
-                  <div className="grid gap-4 grid-cols-1 md:grid-cols-2 lg:grid-cols-3">
+                <div className="fh-cq space-y-4">
+                  {/* 卡片按内容区宽度分列，抽屉挤占时自动减列 */}
+                  <div className="fh-news-grid">
                   {displayedNews.map((news) => (
                     <Card
                       key={news.id}
@@ -2535,11 +2535,11 @@ export default function StockAnalysisPage() {
                         </p>
                         
                         {/* 底部标签区域 */}
-                        <div className="flex items-center justify-between mt-3 pt-2 border-t border-gray-100">
-                          <div className="flex items-center gap-1.5">
+                        <div className="mt-3 flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 border-t border-gray-100 pt-2">
+                          <div className="flex flex-wrap items-center gap-1.5">
                             {news.sentiment_score !== null && (
                               <Badge 
-                                className={`text-xs px-2 py-0.5 ${
+                                className={`shrink-0 whitespace-nowrap px-2 py-0.5 text-xs ${
                                   news.sentiment_score > 0.1 ? 'bg-emerald-100 text-emerald-700 border-emerald-200' :
                                   news.sentiment_score < -0.1 ? 'bg-rose-100 text-rose-700 border-rose-200' :
                                   'bg-amber-100 text-amber-700 border-amber-200'
@@ -2550,13 +2550,13 @@ export default function StockAnalysisPage() {
                               </Badge>
                             )}
                             {news.has_analysis && (
-                              <Badge variant="outline" className="text-xs px-2 py-0.5">
+                              <Badge variant="outline" className="shrink-0 whitespace-nowrap px-2 py-0.5 text-xs">
                                 {t.stockDetail.analyzed}
                               </Badge>
                             )}
                           </div>
                           {news.sentiment_score !== null && (
-                            <span className="text-xs text-gray-400">
+                            <span className="shrink-0 whitespace-nowrap font-mono-num text-xs text-gray-400">
                               {news.sentiment_score > 0 ? '+' : ''}{news.sentiment_score.toFixed(2)}
                             </span>
                           )}
